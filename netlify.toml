@@ -6,6 +6,11 @@
   functions = "netlify/functions"
   publish = "website"
 
+[build.environment]
+  # PUBLIC_BACKEND_BASE_URL is a public HTTPS endpoint, not a secret.
+  # All real secrets (FAMGATEWAY_API_KEY, FIREBASE_SERVICE_ACCOUNT_JSON) remain fully scanned.
+  SECRETS_SCAN_OMIT_KEYS = "PUBLIC_BACKEND_BASE_URL"
+
 [functions]
   directory = "netlify/functions"
   node_bundler = "esbuild"
