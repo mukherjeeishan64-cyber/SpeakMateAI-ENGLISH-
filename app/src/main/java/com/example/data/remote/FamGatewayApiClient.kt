@@ -12,18 +12,24 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.URI
+import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLException
 
 /**
- * Client for SpeakMate AI's FamGateway payment backend (Netlify Functions or
- * Firebase Cloud Functions 2nd Gen) and FamGateway's public-safe polling endpoint.
+ * Client for SpeakMate AI's Netlify FamGateway payment backend
+ * and FamGateway's public-safe polling endpoint.
  *
- * SECURITY: Never contains any FamGateway API key or webhook secret.
- * Order creation, amount validation, HMAC webhook verification, and
- * Premium activation happen strictly on the backend server.
+ * SECURITY: Never contains any FamGateway API key, webhook secret, or
+ * Firebase Admin credentials. Order creation, amount validation, HMAC
+ * webhook verification, and Premium activation happen strictly server-side.
  */
 object FamGatewayApiClient {
-    const val DEFAULT_FUNCTIONS_BASE_URL = "https://asia-south1-gen-lang-client-0077075850.cloudfunctions.net"
+    const val DEFAULT_FUNCTIONS_BASE_URL = "https://speakmateai-english-yy0d.netlify.app"
     val FUNCTIONS_BASE_URL: String
         get() = resolveBackendBaseUrl(BuildConfig.PAYMENT_BACKEND_URL)
     private const val PUBLIC_POLL_URL = "https://famgateway.in/api/checkout-status.php"
@@ -31,7 +37,63 @@ object FamGatewayApiClient {
 
     internal fun resolveBackendBaseUrl(configured: String?): String {
         val candidate = configured.orEmpty().trim().trimEnd('/')
-        return if (candidate.startsWith("https://")) candidate else DEFAULT_FUNCTIONS_BASE_URL
+        if (candidate.isEmpty()) return DEFAULT_FUNCTIONS_BASE_URL
+        return try {
+            val uri = URI(candidate)
+            if (uri.scheme.equals("https", ignoreCase = true) && !uri.host.isNullOrBlank()) {
+                candidate
+            } else {
+                DEFAULT_FUNCTIONS_BASE_URL
+            }
+        } catch (_: Exception) {
+            DEFAULT_FUNCTIONS_BASE_URL
+        }
+    }
+
+    internal fun mapNetworkError(error: Throwable): IllegalStateException {
+        if (error is IllegalStateException) return error
+        val message = when (error) {
+            is UnknownHostException, is ConnectException ->
+                "Unable to reach the payment server. Please check your internet connection and try again."
+            is SocketTimeoutException ->
+                "Payment server timed out. If money was deducted, wait 10–20 seconds and tap Check Again."
+            is SSLException ->
+                "Secure connection to the payment server failed. Check your device date and time and retry."
+            is IOException ->
+                "Network error while contacting the payment server. Please try again."
+            else ->
+                error.localizedMessage?.takeIf { it.isNotBlank() }
+                    ?: "Unexpected payment error. Please try again."
+        }
+        return IllegalStateException(message, error)
+    }
+
+    internal fun parseValidatedResponse(httpCode: Int, isSuccessful: Boolean, raw: String): JSONObject {
+        val json = try {
+            if (raw.isBlank()) null else JSONObject(raw)
+        } catch (_: Exception) {
+            null
+        }
+        if (isSuccessful && json != null && json.optBoolean("ok", false)) {
+            return json
+        }
+        val serverErr = json?.optString("error").orEmpty().trim()
+        val message = when {
+            isSuccessful && json == null ->
+                "Payment server returned an invalid response. Please try again later."
+            isSuccessful && !json!!.optBoolean("ok", false) && serverErr.isBlank() ->
+                "Payment backend returned an unexpected response. Please try again later."
+            httpCode == 400 -> serverErr.ifBlank { "Invalid payment request. Please try again." }
+            httpCode == 401 -> "Please sign in again to continue."
+            httpCode == 403 -> "Administrator permission is required for this action."
+            httpCode == 404 -> "Payment service is temporarily unavailable. Please try again later."
+            httpCode == 409 -> serverErr.ifBlank { "Payment conflict detected. Please contact support." }
+            httpCode == 429 -> "Too many requests. Please wait a moment and try again."
+            httpCode in 500..504 -> serverErr.ifBlank { "Payment gateway is temporarily unavailable. Please try again later." }
+            serverErr.isNotBlank() -> serverErr
+            else -> "Payment request failed (HTTP $httpCode)."
+        }
+        throw IllegalStateException(message)
     }
 
     private val httpClient = OkHttpClient.Builder()
@@ -76,37 +138,56 @@ object FamGatewayApiClient {
         return result.token ?: throw IllegalStateException("Unable to fetch session token.")
     }
 
-    private suspend fun postAuthedJson(endpoint: String, body: JSONObject): JSONObject =
+    private suspend fun executeAuthedRequest(request: Request): JSONObject =
         withContext(Dispatchers.IO) {
-            val token = authToken()
-            val req = Request.Builder()
-                .url("$FUNCTIONS_BASE_URL/$endpoint")
-                .header("Authorization", "Bearer $token")
-                .header("Content-Type", "application/json")
-                .post(body.toString().toRequestBody(JSON_MEDIA_TYPE))
-                .build()
-
-            httpClient.newCall(req).execute().use { res ->
-                val raw = res.body?.string().orEmpty()
-                val json = try {
-                    JSONObject(raw)
-                } catch (_: Exception) {
-                    null
+            try {
+                httpClient.newCall(request).execute().use { res ->
+                    val raw = res.body?.string().orEmpty()
+                    parseValidatedResponse(res.code, res.isSuccessful, raw)
                 }
-                if (!res.isSuccessful || json == null || json.optBoolean("ok", false).not()) {
-                    val serverErr = json?.optString("error").orEmpty()
-                    val fallback = when (res.code) {
-                        404 -> "Payment service is temporarily unavailable. Please try again later."
-                        401 -> "Please sign in again to continue."
-                        403 -> "Administrator permission is required for this action."
-                        503 -> serverErr.ifBlank { "Payment gateway is temporarily unavailable." }
-                        else -> serverErr.ifBlank { "Server request failed (HTTP ${res.code})." }
-                    }
-                    throw IllegalStateException(fallback)
-                }
-                json
+            } catch (err: Exception) {
+                throw mapNetworkError(err)
             }
         }
+
+    private suspend fun postAuthedJson(endpoint: String, body: JSONObject): JSONObject {
+        val token = authToken()
+        val req = Request.Builder()
+            .url("$FUNCTIONS_BASE_URL/$endpoint")
+            .header("Authorization", "Bearer $token")
+            .header("Content-Type", "application/json")
+            .post(body.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        return executeAuthedRequest(req)
+    }
+
+    private suspend fun getAuthedJson(endpoint: String): JSONObject {
+        val token = authToken()
+        val req = Request.Builder()
+            .url("$FUNCTIONS_BASE_URL/$endpoint")
+            .header("Authorization", "Bearer $token")
+            .get()
+            .build()
+        return executeAuthedRequest(req)
+    }
+
+    suspend fun checkBackendHealth(): Result<Boolean> = runCatching {
+        withContext(Dispatchers.IO) {
+            try {
+                val req = Request.Builder()
+                    .url("$FUNCTIONS_BASE_URL/health")
+                    .get()
+                    .build()
+                httpClient.newCall(req).execute().use { res ->
+                    val raw = res.body?.string().orEmpty()
+                    val json = parseValidatedResponse(res.code, res.isSuccessful, raw)
+                    json.optBoolean("configured", false)
+                }
+            } catch (err: Exception) {
+                throw mapNetworkError(err)
+            }
+        }
+    }
 
     suspend fun createOrder(planId: String): Result<CreatedOrderResponse> = runCatching {
         val json = postAuthedJson("createFamOrder", JSONObject().put("planId", planId))
@@ -133,17 +214,21 @@ object FamGatewayApiClient {
      */
     suspend fun pollPublicStatus(orderId: String): Result<PublicPollResult> = runCatching {
         withContext(Dispatchers.IO) {
-            val req = Request.Builder()
-                .url("$PUBLIC_POLL_URL?order_id=${java.net.URLEncoder.encode(orderId, "UTF-8")}")
-                .get()
-                .build()
-            httpClient.newCall(req).execute().use { res ->
-                val raw = res.body?.string().orEmpty()
-                val json = JSONObject(raw)
-                PublicPollResult(
-                    status = json.optString("status", "pending").lowercase(),
-                    utr = json.optString("utr", "")
-                )
+            try {
+                val req = Request.Builder()
+                    .url("$PUBLIC_POLL_URL?order_id=${java.net.URLEncoder.encode(orderId, "UTF-8")}")
+                    .get()
+                    .build()
+                httpClient.newCall(req).execute().use { res ->
+                    val raw = res.body?.string().orEmpty()
+                    val json = JSONObject(raw)
+                    PublicPollResult(
+                        status = json.optString("status", "pending").lowercase(),
+                        utr = json.optString("utr", "")
+                    )
+                }
+            } catch (err: Exception) {
+                throw mapNetworkError(err)
             }
         }
     }
@@ -165,7 +250,7 @@ object FamGatewayApiClient {
     }
 
     suspend fun syncMySubscription(): Result<Boolean> = runCatching {
-        val json = postAuthedJson("checkMySubscription", JSONObject())
+        val json = getAuthedJson("checkMySubscription")
         json.optBoolean("premiumActive", false)
     }
 

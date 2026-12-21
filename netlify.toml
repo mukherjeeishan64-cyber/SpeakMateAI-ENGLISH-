@@ -2,7 +2,7 @@
 # Existing Firebase Cloud Functions backend in /functions remains untouched.
 
 [build]
-  command = ""
+  command = "npm --prefix netlify/functions install --omit=dev"
   functions = "netlify/functions"
   publish = "website"
 
