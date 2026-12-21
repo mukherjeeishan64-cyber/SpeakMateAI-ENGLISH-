@@ -1,0 +1,16 @@
+{
+  "name": "speakmate-ai-website",
+  "version": "10.0.0",
+  "private": true,
+  "description": "Official SpeakMate AI Android App Download Website (Firebase Hosting + Auth + Firestore + Storage)",
+  "scripts": {
+    "serve": "npx --yes serve .",
+    "deploy": "firebase deploy --only hosting,storage",
+    "deploy:hosting": "firebase deploy --only hosting",
+    "deploy:storage": "firebase deploy --only storage",
+    "deploy:termux": "bash deploy-termux.sh"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

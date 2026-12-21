@@ -1,0 +1,32 @@
+import { onRequest } from "firebase-functions/v2/https";
+import { onSchedule } from "firebase-functions/v2/scheduler";
+import {
+  REGION,
+  handleCreateFamOrder,
+  handleVerifyFamOrder,
+  handleFamgatewayWebhook,
+  handleCheckMySubscription,
+  handleAdminManagePlan,
+  handleAdminUpdateUserSubscription,
+  handleAdminMarkRefund,
+  runExpireSubscriptions
+} from "./handlers.js";
+
+/**
+ * Firebase Cloud Functions (2nd Gen) entry point.
+ * Uses process.env.FAMGATEWAY_API_KEY (loaded from server-side .env / runtime env)
+ * instead of Firebase Secret Manager.
+ * Note: Deploying Firebase Cloud Functions still requires the Blaze plan.
+ * For non-Blaze Node.js hosting, run `node server.js` instead.
+ */
+
+export const createFamOrder = onRequest({ region: REGION, maxInstances: 20 }, handleCreateFamOrder);
+export const verifyFamOrder = onRequest({ region: REGION, maxInstances: 20 }, handleVerifyFamOrder);
+export const famgatewayWebhook = onRequest({ region: REGION, maxInstances: 20 }, handleFamgatewayWebhook);
+export const checkMySubscription = onRequest({ region: REGION, maxInstances: 20 }, handleCheckMySubscription);
+export const adminManagePlan = onRequest({ region: REGION, maxInstances: 10 }, handleAdminManagePlan);
+export const adminUpdateUserSubscription = onRequest({ region: REGION, maxInstances: 10 }, handleAdminUpdateUserSubscription);
+export const adminMarkRefund = onRequest({ region: REGION, maxInstances: 10 }, handleAdminMarkRefund);
+export const expireSubscriptions = onSchedule({ region: REGION, schedule: "every 15 minutes" }, async () => {
+  await runExpireSubscriptions();
+});

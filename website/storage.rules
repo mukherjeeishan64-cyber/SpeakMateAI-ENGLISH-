@@ -1,0 +1,54 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isAdmin() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && (
+          request.auth.token.email == 'ishanmukherjee60@gmail.com'
+          || request.auth.token.admin == true
+        );
+    }
+
+    // Public app logo / branding uploads (images <= 5 MB)
+    match /website_branding/{fileName} {
+      allow read: if true;
+      allow create, update: if isAdmin()
+        && request.resource.size > 0
+        && request.resource.size <= 5 * 1024 * 1024
+        && request.resource.contentType.matches('^image/(png|jpeg|jpg|webp|svg\\+xml)$');
+      allow delete: if isAdmin();
+    }
+
+    // Public screenshot gallery uploads (images <= 10 MB)
+    match /website_screenshots/{fileName} {
+      allow read: if true;
+      allow create, update: if isAdmin()
+        && request.resource.size > 0
+        && request.resource.size <= 10 * 1024 * 1024
+        && request.resource.contentType.matches('^image/(png|jpeg|jpg|webp)$');
+      allow delete: if isAdmin();
+    }
+
+    // Public official Android APK releases (.apk <= 250 MB)
+    match /website_releases/{fileName} {
+      allow read: if true;
+      allow create, update: if isAdmin()
+        && fileName.matches('.*\\.apk$')
+        && request.resource.size > 0
+        && request.resource.size <= 250 * 1024 * 1024
+        && (
+          request.resource.contentType == 'application/vnd.android.package-archive'
+          || request.resource.contentType == 'application/octet-stream'
+        );
+      allow delete: if isAdmin();
+    }
+
+    // Default deny for everything else
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

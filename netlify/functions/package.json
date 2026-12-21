@@ -1,0 +1,16 @@
+{
+  "name": "speakmate-ai-netlify-functions",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Netlify serverless wrapper for SpeakMate AI FamGateway UPI backend (reuses functions/service.js)",
+  "engines": {
+    "node": "20"
+  },
+  "dependencies": {
+    "firebase-admin": "^12.7.0"
+  },
+  "scripts": {
+    "test": "node --test netlify.test.js"
+  }
+}

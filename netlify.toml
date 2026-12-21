@@ -1,0 +1,78 @@
+# Netlify configuration for SpeakMate AI FamGateway serverless backend.
+# Existing Firebase Cloud Functions backend in /functions remains untouched.
+
+[build]
+  command = ""
+  functions = "netlify/functions"
+  publish = "website"
+
+[functions]
+  directory = "netlify/functions"
+  node_bundler = "esbuild"
+  external_node_modules = ["firebase-admin"]
+  included_files = [
+    "functions/core.js",
+    "functions/service.js",
+    "functions/handlers.js"
+  ]
+
+[[redirects]]
+  from = "/health"
+  to = "/.netlify/functions/api/health"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/createFamOrder"
+  to = "/.netlify/functions/api/createFamOrder"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/verifyFamOrder"
+  to = "/.netlify/functions/api/verifyFamOrder"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/famgatewayWebhook"
+  to = "/.netlify/functions/api/famgatewayWebhook"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/checkMySubscription"
+  to = "/.netlify/functions/api/checkMySubscription"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/adminManagePlan"
+  to = "/.netlify/functions/api/adminManagePlan"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/adminUpdateUserSubscription"
+  to = "/.netlify/functions/api/adminUpdateUserSubscription"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/adminMarkRefund"
+  to = "/.netlify/functions/api/adminMarkRefund"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/payments/famgateway/*"
+  to = "/.netlify/functions/api/api/payments/famgateway/:splat"
+  status = 200
+  force = true
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    Strict-Transport-Security = "max-age=31536000; includeSubDomains"

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<resources>
+    <string name="firestore_database_id" translatable="false">ai-studio-android-speakmat-f373d787-6ab1-4bfe-bab9-29a3d6e0005a</string>
+    <string name="recaptcha_site_key" translatable="false">6Lcc30UuAAAAAHGE7zxp-Hi_FnmuBLC_1iyC-ItV</string>
+</resources>

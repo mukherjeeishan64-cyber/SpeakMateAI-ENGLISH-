@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://gen-lang-client-0077075850.web.app/sitemap.xml

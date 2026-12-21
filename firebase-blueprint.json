@@ -1,0 +1,347 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Learner profile, CEFR level, learning preferences, gamification stats, and subscription tier.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the user." },
+        "username": { "type": "string", "description": "Display username chosen by the learner." },
+        "nativeLanguage": { "type": "string", "description": "Learner's native language (e.g., Bengali, Hindi, Spanish)." },
+        "learningGoals": { "type": "array", "description": "Selected English learning goals (max 10)." },
+        "dailyGoalMinutes": { "type": "integer", "description": "Daily practice goal in minutes." },
+        "cefrLevel": { "type": "string", "enum": ["A1", "A2", "B1", "B2", "C1", "C2"], "description": "Current CEFR English proficiency level." },
+        "photoUri": { "type": "string", "description": "Optional profile photo URL or local picker URI." },
+        "xp": { "type": "integer", "description": "Total experience points earned." },
+        "streakDays": { "type": "integer", "description": "Current consecutive learning streak in days." },
+        "lastActiveDate": { "type": "string", "description": "ISO date (YYYY-MM-DD) of last activity." },
+        "lessonsCompletedCount": { "type": "integer", "description": "Total completed curriculum lessons." },
+        "speakingMinutes": { "type": "integer", "description": "Total speaking practice minutes." },
+        "placementCompleted": { "type": "boolean", "description": "Whether initial placement test was completed." },
+        "leaderboardOptIn": { "type": "boolean", "description": "Whether the learner opts into the public leaderboard." },
+        "premiumActive": { "type": "boolean", "description": "Whether a verified Play Billing subscription is active." },
+        "subscriptionTier": { "type": "string", "enum": ["FREE", "PREMIUM_MONTHLY", "PREMIUM_YEARLY"] },
+        "preferredVoiceName": { "type": "string", "description": "Preferred Android TTS voice name." },
+        "speechSpeed": { "type": "number", "description": "TTS speaking rate multiplier (0.5 to 2.0)." },
+        "reminderEnabled": { "type": "boolean", "description": "Daily practice notification reminder toggle." },
+        "reminderHour": { "type": "integer", "description": "Reminder hour (0-23)." },
+        "reminderMinute": { "type": "integer", "description": "Reminder minute (0-59)." },
+        "onboardingDone": { "type": "boolean", "description": "Whether onboarding setup is complete." },
+        "accountSuspended": { "type": "boolean", "description": "Admin moderation flag suspending account access." },
+        "suspensionReason": { "type": "string", "description": "Optional reason shown when an account is suspended." },
+        "role": { "type": "string", "enum": ["USER", "STAFF", "ADMIN"], "description": "Account access role." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["userId", "username", "nativeLanguage", "cefrLevel", "xp", "streakDays", "createdAt", "updatedAt"]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "PII-free public leaderboard entry for opted-in learners.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "username": { "type": "string" },
+        "cefrLevel": { "type": "string", "enum": ["A1", "A2", "B1", "B2", "C1", "C2"] },
+        "xp": { "type": "integer" },
+        "streakDays": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "username", "cefrLevel", "xp", "streakDays", "updatedAt"]
+    },
+    "LessonProgress": {
+      "title": "LessonProgress",
+      "description": "Completion status and score for a structured curriculum lesson.",
+      "type": "object",
+      "properties": {
+        "lessonId": { "type": "string" },
+        "category": { "type": "string" },
+        "cefrLevel": { "type": "string", "enum": ["A1", "A2", "B1", "B2", "C1", "C2"] },
+        "completed": { "type": "boolean" },
+        "score": { "type": "integer" },
+        "feedback": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["lessonId", "category", "cefrLevel", "completed", "score", "createdAt", "updatedAt"]
+    },
+    "SavedWord": {
+      "title": "SavedWord",
+      "description": "Personal wordbook entry with spaced-repetition scheduling.",
+      "type": "object",
+      "properties": {
+        "word": { "type": "string" },
+        "bengaliMeaning": { "type": "string" },
+        "englishDefinition": { "type": "string" },
+        "exampleSentence": { "type": "string" },
+        "category": { "type": "string" },
+        "cefrLevel": { "type": "string", "enum": ["A1", "A2", "B1", "B2", "C1", "C2"] },
+        "favorite": { "type": "boolean" },
+        "masteryLevel": { "type": "integer" },
+        "repetitions": { "type": "integer" },
+        "nextReviewEpochDay": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["word", "bengaliMeaning", "englishDefinition", "exampleSentence", "category", "cefrLevel", "favorite", "masteryLevel", "repetitions", "nextReviewEpochDay", "createdAt", "updatedAt"]
+    },
+    "TutorSession": {
+      "title": "TutorSession",
+      "description": "Saved AI Speaking Tutor or AI Teacher conversation summary.",
+      "type": "object",
+      "properties": {
+        "mode": { "type": "string", "enum": ["TUTOR", "TEACHER", "GRAMMAR_ASSISTANT"] },
+        "scenario": { "type": "string" },
+        "difficulty": { "type": "string", "enum": ["BEGINNER", "INTERMEDIATE", "ADVANCED"] },
+        "title": { "type": "string" },
+        "transcriptSummary": { "type": "string" },
+        "messageCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["mode", "scenario", "difficulty", "title", "transcriptSummary", "messageCount", "createdAt", "updatedAt"]
+    },
+    "FluencyReport": {
+      "title": "FluencyReport",
+      "description": "60-Second Fluency X-Ray assessment report.",
+      "type": "object",
+      "properties": {
+        "topic": { "type": "string" },
+        "transcript": { "type": "string" },
+        "durationSeconds": { "type": "integer" },
+        "wordsPerMinute": { "type": "integer" },
+        "fillerWordCount": { "type": "integer" },
+        "overallScore": { "type": "integer" },
+        "fluencyScore": { "type": "integer" },
+        "grammarScore": { "type": "integer" },
+        "vocabularyScore": { "type": "integer" },
+        "confidenceScore": { "type": "integer" },
+        "strengths": { "type": "array" },
+        "weaknesses": { "type": "array" },
+        "correctedSentences": { "type": "array" },
+        "recommendations": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["topic", "transcript", "durationSeconds", "wordsPerMinute", "fillerWordCount", "overallScore", "fluencyScore", "grammarScore", "vocabularyScore", "confidenceScore", "strengths", "weaknesses", "correctedSentences", "recommendations", "createdAt", "updatedAt"]
+    },
+    "GeneratedLesson": {
+      "title": "GeneratedLesson",
+      "description": "AI-generated personalized English lesson saved by the learner.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "cefrLevel": { "type": "string", "enum": ["A1", "A2", "B1", "B2", "C1", "C2"] },
+        "goal": { "type": "string" },
+        "topic": { "type": "string" },
+        "durationMinutes": { "type": "integer" },
+        "introduction": { "type": "string" },
+        "grammarSummary": { "type": "string" },
+        "vocabulary": { "type": "array" },
+        "dialogueLines": { "type": "array" },
+        "exercises": { "type": "array" },
+        "speakingTask": { "type": "string" },
+        "completed": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "cefrLevel", "goal", "topic", "durationMinutes", "introduction", "grammarSummary", "vocabulary", "dialogueLines", "exercises", "speakingTask", "completed", "createdAt", "updatedAt"]
+    },
+    "TestResult": {
+      "title": "TestResult",
+      "description": "Result of a placement, grammar, vocabulary, reading, listening, speaking, or periodic assessment.",
+      "type": "object",
+      "properties": {
+        "testType": { "type": "string", "enum": ["PLACEMENT", "GRAMMAR", "VOCABULARY", "LISTENING", "READING", "SPEAKING", "DAILY_QUIZ", "WEEKLY", "MONTHLY"] },
+        "title": { "type": "string" },
+        "score": { "type": "integer" },
+        "correctCount": { "type": "integer" },
+        "totalCount": { "type": "integer" },
+        "timeTakenSeconds": { "type": "integer" },
+        "recommendedLevel": { "type": "string", "enum": ["A1", "A2", "B1", "B2", "C1", "C2"] },
+        "summary": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["testType", "title", "score", "correctCount", "totalCount", "timeTakenSeconds", "recommendedLevel", "summary", "createdAt", "updatedAt"]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "Admin-managed learning announcements shown to users.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "priority": { "type": "string", "enum": ["INFO", "IMPORTANT", "CHALLENGE"] },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "message", "priority", "active", "createdAt", "updatedAt"]
+    },
+    "CustomLesson": {
+      "title": "CustomLesson",
+      "description": "Admin-published supplemental English lesson.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "category": { "type": "string" },
+        "cefrLevel": { "type": "string", "enum": ["A1", "A2", "B1", "B2", "C1", "C2"] },
+        "introduction": { "type": "string" },
+        "explanation": { "type": "string" },
+        "examples": { "type": "array" },
+        "published": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "category", "cefrLevel", "introduction", "explanation", "examples", "published", "createdAt", "updatedAt"]
+    },
+    "CustomVocabulary": {
+      "title": "CustomVocabulary",
+      "description": "Admin-published vocabulary word.",
+      "type": "object",
+      "properties": {
+        "word": { "type": "string" },
+        "bengaliMeaning": { "type": "string" },
+        "englishDefinition": { "type": "string" },
+        "exampleSentence": { "type": "string" },
+        "category": { "type": "string" },
+        "cefrLevel": { "type": "string", "enum": ["A1", "A2", "B1", "B2", "C1", "C2"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["word", "bengaliMeaning", "englishDefinition", "exampleSentence", "category", "cefrLevel", "createdAt", "updatedAt"]
+    },
+    "CustomGrammar": {
+      "title": "CustomGrammar",
+      "description": "Admin-published grammar topic.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "explanation": { "type": "string" },
+        "bengaliExplanation": { "type": "string" },
+        "examples": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "explanation", "bengaliExplanation", "examples", "createdAt", "updatedAt"]
+    },
+    "ReportedProblem": {
+      "title": "ReportedProblem",
+      "description": "User-submitted bug or content issue reviewed by administrators.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "category": { "type": "string" },
+        "description": { "type": "string" },
+        "status": { "type": "string", "enum": ["OPEN", "IN_REVIEW", "RESOLVED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "category", "description", "status", "createdAt", "updatedAt"]
+    },
+    "AppConfig": {
+      "title": "AppConfig",
+      "description": "Admin-managed app & subscription configuration.",
+      "type": "object",
+      "properties": {
+        "freeDailyAiLimit": { "type": "integer" },
+        "freeDailyLessonGeneratorLimit": { "type": "integer" },
+        "adsEnabledForFree": { "type": "boolean" },
+        "monthlyPriceDisplay": { "type": "string" },
+        "yearlyPriceDisplay": { "type": "string" },
+        "maintenanceMode": { "type": "boolean" },
+        "maintenanceMessage": { "type": "string" },
+        "tutorEnabled": { "type": "boolean" },
+        "fluencyXRayEnabled": { "type": "boolean" },
+        "lessonGeneratorEnabled": { "type": "boolean" },
+        "aiTeacherEnabled": { "type": "boolean" },
+        "aiVoiceEnabled": { "type": "boolean" },
+        "leaderboardEnabled": { "type": "boolean" },
+        "courseEnabled": { "type": "boolean" },
+        "grammarEnabled": { "type": "boolean" },
+        "vocabularyEnabled": { "type": "boolean" },
+        "readingLabEnabled": { "type": "boolean" },
+        "assessmentsEnabled": { "type": "boolean" },
+        "subscriptionsEnabled": { "type": "boolean" },
+        "defaultCoachStyle": { "type": "string", "enum": ["FRIENDLY", "STRICT", "IELTS", "BUSINESS"] },
+        "forceFastAiMode": { "type": "boolean" },
+        "globalBannerText": { "type": "string" },
+        "defaultReminderHour": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["freeDailyAiLimit", "freeDailyLessonGeneratorLimit", "adsEnabledForFree", "monthlyPriceDisplay", "yearlyPriceDisplay", "updatedAt"]
+    },
+    "AdminAccount": {
+      "title": "AdminAccount",
+      "description": "Delegated staff moderation access record.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "label": { "type": "string" },
+        "role": { "type": "string", "enum": ["STAFF", "ADMIN"] },
+        "grantedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile and learning telemetry."
+    },
+    "/users/{userId}/lesson_progress/{lessonId}": {
+      "schema": { "$ref": "#/entities/LessonProgress" },
+      "description": "Per-user structured lesson completion status and scores."
+    },
+    "/users/{userId}/saved_words/{wordId}": {
+      "schema": { "$ref": "#/entities/SavedWord" },
+      "description": "Per-user personal wordbook and spaced repetition progress."
+    },
+    "/users/{userId}/tutor_sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/TutorSession" },
+      "description": "Per-user AI speaking tutor and teacher conversation history."
+    },
+    "/users/{userId}/fluency_reports/{reportId}": {
+      "schema": { "$ref": "#/entities/FluencyReport" },
+      "description": "Per-user 60-Second Fluency X-Ray reports."
+    },
+    "/users/{userId}/generated_lessons/{lessonId}": {
+      "schema": { "$ref": "#/entities/GeneratedLesson" },
+      "description": "Per-user AI-generated saved English lessons."
+    },
+    "/users/{userId}/test_results/{resultId}": {
+      "schema": { "$ref": "#/entities/TestResult" },
+      "description": "Per-user assessment and quiz results."
+    },
+    "/leaderboard/{userId}": {
+      "schema": { "$ref": "#/entities/LeaderboardEntry" },
+      "description": "Opt-in PII-free leaderboard entries."
+    },
+    "/announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/Announcement" },
+      "description": "Admin-managed announcements."
+    },
+    "/custom_lessons/{lessonId}": {
+      "schema": { "$ref": "#/entities/CustomLesson" },
+      "description": "Admin-managed supplemental curriculum lessons."
+    },
+    "/custom_vocabulary/{wordId}": {
+      "schema": { "$ref": "#/entities/CustomVocabulary" },
+      "description": "Admin-managed supplemental vocabulary entries."
+    },
+    "/custom_grammar/{topicId}": {
+      "schema": { "$ref": "#/entities/CustomGrammar" },
+      "description": "Admin-managed supplemental grammar topics."
+    },
+    "/reported_problems/{reportId}": {
+      "schema": { "$ref": "#/entities/ReportedProblem" },
+      "description": "User problem reports monitored by administrators."
+    },
+    "/app_config/{configId}": {
+      "schema": { "$ref": "#/entities/AppConfig" },
+      "description": "Admin-managed app & subscription configuration."
+    }
+  }
+}

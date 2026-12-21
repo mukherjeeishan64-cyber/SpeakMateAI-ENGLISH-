@@ -1,0 +1,77 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isPrimaryAdmin() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'ishanmukherjee60@gmail.com';
+    }
+
+    function isAdmin() {
+      return isPrimaryAdmin()
+        || (
+          isSignedIn()
+          && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        );
+    }
+
+    function isValidHttpsOrEmpty(value) {
+      return value is string
+        && (value == '' || value.matches('^https://.+'));
+    }
+
+    function isValidLogoUrl(value) {
+      return value is string
+        && (
+          value == ''
+          || value.matches('^https://.+')
+          || value.matches('^assets/[a-zA-Z0-9._-]+$')
+        );
+    }
+
+    function isValidWebsiteConfig(data) {
+      return data.appName is string
+        && data.appName.size() > 0 && data.appName.size() <= 80
+        && data.versionName is string
+        && data.versionName.size() > 0 && data.versionName.size() <= 32
+        && data.versionCode is int
+        && data.versionCode >= 1 && data.versionCode <= 1000000
+        && isValidHttpsOrEmpty(data.apkDownloadUrl)
+        && isValidLogoUrl(data.logoUrl)
+        && data.supportEmail is string
+        && data.supportEmail.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$')
+        && (!('whatsNew' in data) || (data.whatsNew is list && data.whatsNew.size() <= 30))
+        && (!('screenshots' in data) || (data.screenshots is list && data.screenshots.size() <= 30))
+        && (!('faqs' in data) || (data.faqs is list && data.faqs.size() <= 50))
+        && (!('legal' in data) || data.legal is map)
+        && data.updatedBy == request.auth.uid
+        && data.updatedAt == request.time;
+    }
+
+    // Public read-only website configuration; verified admin write only.
+    match /website_config/{docId} {
+      allow read: if docId == 'main';
+      allow create, update: if docId == 'main'
+        && isAdmin()
+        && isValidWebsiteConfig(request.resource.data);
+      allow delete: if false;
+    }
+
+    // Admin directory: self or primary admin can read; only primary admin can manage.
+    match /admins/{uid} {
+      allow get: if isSignedIn() && (request.auth.uid == uid || isPrimaryAdmin());
+      allow list, create, update, delete: if isPrimaryAdmin();
+    }
+
+    // Default deny for all other paths in this standalone ruleset.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

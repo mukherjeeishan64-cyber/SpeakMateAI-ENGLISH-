@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">SpeakMate AI</string>
+    <string name="admob_app_id" translatable="false">ca-app-pub-3940256099942544~3347511713</string>
+    <string name="admob_banner_unit_id" translatable="false">ca-app-pub-3940256099942544/6300978111</string>
+    <string name="admob_rewarded_unit_id" translatable="false">ca-app-pub-3940256099942544/5224354917</string>
+    <string name="reminder_channel_name">Daily Practice Reminders</string>
+    <string name="reminder_channel_desc">Reminders to complete your daily English speaking and learning goals.</string>
+    <string name="error_mic_permission">Microphone access is required for real-time voice practice and Fluency X-Ray.</string>
+    <string name="error_speech_unavailable">On-device Speech Recognition service is unavailable. You can continue using text mode.</string>
+</resources>

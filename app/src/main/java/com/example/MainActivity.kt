@@ -1,0 +1,1018 @@
+package com.example
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ExitToApp
+import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.PauseCircle
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.navigation.NavDestination.Companion.hasRoute
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.toRoute
+import com.example.ai.SpeakMateAiService
+import com.example.auth.attemptAutoSignIn
+import com.example.auth.authStateFlow
+import com.example.auth.signOut
+import com.example.core.NetworkMonitor
+import com.example.core.ReminderScheduler
+import com.example.core.configureAppCheck
+import com.example.data.local.LocalAppPrefs
+import com.example.data.local.LocalPrefsDataStore
+import com.example.data.local.SpeakMateOfflineDb
+import com.example.data.model.AppConfig
+import com.example.data.remote.SpeakMateRepository
+import com.example.monetization.AdManager
+import com.example.monetization.BillingManager
+import com.example.ui.navigation.Route
+import com.example.ui.screens.AdminDashboardScreen
+import com.example.ui.screens.AiLessonGeneratorScreen
+import com.example.ui.screens.AiTeacherScreen
+import com.example.ui.screens.AiVoiceCallScreen
+import com.example.ui.screens.AnimatedAiTutorScreen
+import com.example.ui.screens.AnimatedSplashScreen
+import com.example.ui.screens.AssessmentsScreen
+import com.example.ui.screens.AuthWelcomeScreen
+import com.example.ui.screens.CourseScreen
+import com.example.ui.screens.DashboardScreen
+import com.example.ui.screens.FluencyXRayScreen
+import com.example.ui.screens.GrammarMasterScreen
+import com.example.ui.screens.LessonDetailScreen
+import com.example.ui.screens.NotificationPermissionGateScreen
+import com.example.ui.screens.ProfileSettingsScreen
+import com.example.ui.screens.ProfileSetupAndPlacementScreen
+import com.example.ui.screens.ProgressGamificationScreen
+import com.example.ui.screens.ReadingLabScreen
+import com.example.ui.screens.SubscriptionPlansScreen
+import com.example.ui.screens.TutorScreen
+import com.example.ui.screens.VocabularyBuilderScreen
+import com.example.ui.theme.ClayButton
+import com.example.ui.theme.ClayCard
+import com.example.ui.theme.ClayIconOrb
+import com.example.ui.theme.ClayPeachPastel
+import com.example.ui.theme.ClayPillBadge
+import com.example.ui.theme.Coral500
+import com.example.ui.theme.Emerald500
+import com.example.ui.theme.Sapphire800
+import com.example.ui.theme.SpeakMateTheme
+import com.example.ui.theme.Teal400
+import com.example.ui.theme.Teal500
+import com.example.ui.theme.claySurface
+import com.example.ui.viewmodel.SpeakMateViewModel
+import com.example.ui.viewmodel.UiState
+import com.example.voice.StartupSoundPlayer
+import com.example.voice.VoiceEngine
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+
+private data class NavTab(
+    val label: String,
+    val icon: ImageVector,
+    val route: Route,
+    val testTag: String
+)
+
+class MainActivity : ComponentActivity() {
+    private lateinit var billingManager: BillingManager
+    private lateinit var adManager: AdManager
+    private val verifiedBillingEntitlement = MutableStateFlow<Pair<Boolean, String>?>(null)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        // App Check MUST be configured before any Firebase service calls or setContent
+        configureAppCheck(this, intent)
+
+        ReminderScheduler.ensureChannel(this)
+        adManager = AdManager(this)
+        billingManager = BillingManager(this) { active, tier ->
+            verifiedBillingEntitlement.value = active to tier
+        }.apply { startConnection() }
+
+        setContent {
+            val context = LocalContext.current
+            val prefsStore = remember(context) { LocalPrefsDataStore(context) }
+            val localPrefs by prefsStore.prefsFlow.collectAsStateWithLifecycle(initialValue = LocalAppPrefs())
+
+            val darkTheme = when (localPrefs.themeMode) {
+                "DARK" -> true
+                "LIGHT" -> false
+                else -> isSystemInDarkTheme()
+            }
+
+            SpeakMateTheme(
+                darkTheme = darkTheme,
+                dynamicColor = localPrefs.dynamicColors
+            ) {
+                SpeakMateRoot(
+                    prefsStore = prefsStore,
+                    localPrefs = localPrefs,
+                    billingManager = billingManager,
+                    adManager = adManager,
+                    verifiedBillingEntitlement = verifiedBillingEntitlement
+                )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.hasExtra("FIREBASE_APPCHECK_DEBUG_TOKEN")) {
+            configureAppCheck(this, intent)
+        }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        StartupSoundPlayer.stop()
+        if (::billingManager.isInitialized) {
+            billingManager.endConnection()
+        }
+    }
+}
+
+@Composable
+private fun SpeakMateRoot(
+    prefsStore: LocalPrefsDataStore,
+    localPrefs: LocalAppPrefs,
+    billingManager: BillingManager,
+    adManager: AdManager,
+    verifiedBillingEntitlement: MutableStateFlow<Pair<Boolean, String>?>
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    fun checkNotificationPermission(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+
+    var showSplash by remember { mutableStateOf(true) }
+    var autoSignInAttempted by remember { mutableStateOf(false) }
+    var hasNotifPermission by remember { mutableStateOf(checkNotificationPermission()) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasNotifPermission = checkNotificationPermission()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val needsNotificationGate = !hasNotifPermission || !localPrefs.notificationPromptCompleted
+
+    val authUser by Firebase.auth.authStateFlow()
+        .collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
+
+    LaunchedEffect(showSplash, needsNotificationGate) {
+        if (!showSplash && !needsNotificationGate && !autoSignInAttempted && authUser == null) {
+            autoSignInAttempted = true
+            attemptAutoSignIn(
+                context = context,
+                credentialManager = credentialManager,
+                onAuthSuccess = {},
+                onUnauthenticated = {},
+                scope = scope
+            )
+        }
+    }
+
+    when {
+        showSplash -> {
+            AnimatedSplashScreen(
+                soundEnabled = localPrefs.startupSoundEnabled,
+                onToggleSound = { enabled ->
+                    scope.launch { prefsStore.setStartupSoundEnabled(enabled) }
+                },
+                onFinished = { showSplash = false }
+            )
+        }
+
+        needsNotificationGate -> {
+            NotificationPermissionGateScreen(
+                soundEnabled = localPrefs.startupSoundEnabled,
+                initialHour = localPrefs.localReminderHour,
+                initialMinute = localPrefs.localReminderMinute,
+                onPermissionGranted = { hr, min ->
+                    hasNotifPermission = checkNotificationPermission()
+                    scope.launch {
+                        prefsStore.saveNotificationReminderChoice(
+                            completed = true,
+                            enabled = true,
+                            hour = hr,
+                            minute = min
+                        )
+                    }
+                }
+            )
+        }
+
+        authUser == null -> {
+            AuthWelcomeScreen(
+                soundEnabled = localPrefs.startupSoundEnabled,
+                onToggleSound = { enabled ->
+                    scope.launch { prefsStore.setStartupSoundEnabled(enabled) }
+                },
+                onAuthSuccess = {}
+            )
+        }
+
+        else -> {
+            val user = authUser!!
+            key(user.uid) {
+                val vm: SpeakMateViewModel = viewModel(
+                    key = user.uid,
+                    factory = viewModelFactory {
+                        initializer {
+                            SpeakMateViewModel(
+                                repository = SpeakMateRepository(context),
+                                aiService = SpeakMateAiService(),
+                                voiceEngine = VoiceEngine(context),
+                                offlineDao = SpeakMateOfflineDb.getInstance(context).offlineLessonDao(),
+                                prefsDataStore = prefsStore,
+                                currentUserId = user.uid,
+                                initialDisplayName = user.displayName ?: "SpeakMate Learner",
+                                initialPhotoUrl = user.photoUrl?.toString().orEmpty()
+                            )
+                        }
+                    }
+                )
+
+                val entitlement by verifiedBillingEntitlement.collectAsStateWithLifecycle()
+                LaunchedEffect(user.uid, entitlement) {
+                    val activePair = entitlement
+                    if (activePair != null) {
+                        vm.updateSubscriptionFromBilling(activePair.first, activePair.second)
+                    }
+                }
+
+                SpeakMateAuthenticatedApp(
+                    viewModel = vm,
+                    billingManager = billingManager,
+                    adManager = adManager,
+                    hasNotifPermission = hasNotifPermission,
+                    fallbackUsername = user.displayName.orEmpty(),
+                    fallbackPhoto = user.photoUrl?.toString().orEmpty()
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SpeakMateAuthenticatedApp(
+    viewModel: SpeakMateViewModel,
+    billingManager: BillingManager,
+    adManager: AdManager,
+    hasNotifPermission: Boolean,
+    fallbackUsername: String,
+    fallbackPhoto: String
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val networkMonitor = remember(context) { NetworkMonitor(context) }
+    val isOnline by networkMonitor.observeOnlineStatus()
+        .collectAsStateWithLifecycle(initialValue = networkMonitor.isCurrentlyOnline())
+
+    val profileState by viewModel.profileState.collectAsStateWithLifecycle()
+    val progressState by viewModel.lessonProgressState.collectAsStateWithLifecycle()
+    val announcementsState by viewModel.announcementsState.collectAsStateWithLifecycle()
+    val appConfigState by viewModel.appConfigState.collectAsStateWithLifecycle()
+    val isAdmin by viewModel.isAdmin.collectAsStateWithLifecycle()
+    val isPrimaryAdmin by viewModel.isPrimaryAdmin.collectAsStateWithLifecycle()
+    val localPrefs by viewModel.localPrefs.collectAsStateWithLifecycle()
+    val actionFeedback by viewModel.actionFeedback.collectAsStateWithLifecycle()
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(actionFeedback) {
+        val msg = actionFeedback
+        if (!msg.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(msg)
+            viewModel.clearFeedback()
+        }
+    }
+
+    when (val pState = profileState) {
+        is UiState.Loading -> {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+        }
+
+        is UiState.Error -> {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .padding(24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = pState.message,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodyLarge
+                )
+            }
+        }
+
+        is UiState.Success -> {
+            val profile = pState.data
+            val appCfg = (appConfigState as? UiState.Success<AppConfig?>)?.data
+
+            var syncedLaunchReminder by remember { mutableStateOf(false) }
+            LaunchedEffect(profile?.userId, profile?.reminderEnabled, localPrefs.localReminderEnabled, hasNotifPermission) {
+                if (!syncedLaunchReminder && localPrefs.localReminderEnabled && profile != null && !profile.reminderEnabled) {
+                    syncedLaunchReminder = true
+                    viewModel.updateSettingsProfile(
+                        reminderEnabled = true,
+                        reminderHour = localPrefs.localReminderHour,
+                        reminderMinute = localPrefs.localReminderMinute
+                    )
+                }
+                if (hasNotifPermission && (profile?.reminderEnabled == true || localPrefs.localReminderEnabled)) {
+                    val hr = if (profile?.reminderEnabled == true) profile.reminderHour.toInt() else localPrefs.localReminderHour
+                    val min = if (profile?.reminderEnabled == true) profile.reminderMinute.toInt() else localPrefs.localReminderMinute
+                    ReminderScheduler.scheduleDailyReminder(context, hr, min)
+                }
+            }
+
+            if (profile?.accountSuspended == true && !isAdmin) {
+                AccessGateScreen(
+                    icon = Icons.Default.Block,
+                    title = "Account Banned",
+                    message = profile.suspensionReason.ifBlank {
+                        "Your account has been banned or suspended by an administrator. Please contact support if you believe this is a mistake."
+                    },
+                    onSignOut = {
+                        signOut(credentialManager = credentialManager, scope = scope)
+                    }
+                )
+            } else if (appCfg?.maintenanceMode == true && !isAdmin) {
+                AccessGateScreen(
+                    icon = Icons.Default.Build,
+                    title = "Scheduled Maintenance",
+                    message = appCfg.maintenanceMessage.ifBlank {
+                        "SpeakMate AI is currently undergoing maintenance and updates. Please check back shortly."
+                    },
+                    onSignOut = {
+                        signOut(credentialManager = credentialManager, scope = scope)
+                    }
+                )
+            } else if (profile != null && !profile.onboardingDone) {
+                ProfileSetupAndPlacementScreen(
+                    initialUsername = profile.username.ifBlank { fallbackUsername },
+                    initialPhotoUri = profile.photoUri.ifBlank { fallbackPhoto },
+                    onCompleteSetup = { username, nativeLang, goals, mins, cefr, photo, placed ->
+                        viewModel.completeOnboardingProfile(
+                            username = username,
+                            nativeLanguage = nativeLang,
+                            goals = goals,
+                            dailyMinutes = mins,
+                            cefrLevel = cefr,
+                            photoUri = photo,
+                            placementCompleted = placed
+                        )
+                    }
+                )
+            } else {
+                LaunchedEffect(profile?.premiumActive, profile?.subscriptionExpiresAt, appCfg?.adsEnabledForFree) {
+                    adManager.initializeIfNeeded(
+                        isPremium = viewModel.isEffectivePremiumActive(profile),
+                        adsEnabled = appCfg?.adsEnabledForFree ?: true
+                    )
+                }
+                val navController = rememberNavController()
+                val backStackEntry by navController.currentBackStackEntryAsState()
+                val currentDest = backStackEntry?.destination
+
+                val tabs = listOf(
+                    NavTab("Home", Icons.Default.Home, Route.Dashboard, "nav_home"),
+                    NavTab("Tutor", Icons.Default.RecordVoiceOver, Route.Tutor, "nav_tutor"),
+                    NavTab("Course", Icons.AutoMirrored.Filled.MenuBook, Route.Course, "nav_course"),
+                    NavTab("X-Ray", Icons.Default.GraphicEq, Route.FluencyXRay, "nav_xray"),
+                    NavTab("Profile", Icons.Default.Person, Route.ProfileSettings, "nav_profile")
+                )
+
+                val isFullScreenCall = currentDest?.hasRoute<Route.AiVoiceCall>() == true ||
+                    currentDest?.hasRoute<Route.AnimatedTutor>() == true
+
+                val isTopLevel = isFullScreenCall ||
+                    currentDest?.hasRoute<Route.Dashboard>() == true ||
+                    currentDest?.hasRoute<Route.Tutor>() == true ||
+                    currentDest?.hasRoute<Route.Course>() == true ||
+                    currentDest?.hasRoute<Route.FluencyXRay>() == true ||
+                    currentDest?.hasRoute<Route.ProfileSettings>() == true
+
+                val screenTitle = when {
+                    currentDest?.hasRoute<Route.Dashboard>() == true -> "SpeakMate AI"
+                    currentDest?.hasRoute<Route.Tutor>() == true -> "AI Speaking Tutor"
+                    currentDest?.hasRoute<Route.AiVoiceCall>() == true -> "Live AI Voice Call"
+                    currentDest?.hasRoute<Route.AnimatedTutor>() == true -> "Animated AI Tutor"
+                    currentDest?.hasRoute<Route.Course>() == true -> "English Course"
+                    currentDest?.hasRoute<Route.LessonDetail>() == true -> "Lesson Study"
+                    currentDest?.hasRoute<Route.FluencyXRay>() == true -> "60s Fluency X-Ray"
+                    currentDest?.hasRoute<Route.GrammarMaster>() == true -> "Grammar Master"
+                    currentDest?.hasRoute<Route.VocabularyBuilder>() == true -> "Vocabulary Builder"
+                    currentDest?.hasRoute<Route.ReadingLab>() == true -> "Reading Lab"
+                    currentDest?.hasRoute<Route.AiLessonGenerator>() == true -> "AI Lesson Generator"
+                    currentDest?.hasRoute<Route.AiTeacher>() == true -> "AI English Teacher"
+                    currentDest?.hasRoute<Route.Assessments>() == true -> "Assessments"
+                    currentDest?.hasRoute<Route.ProgressGamification>() == true -> "Progress & Ranks"
+                    currentDest?.hasRoute<Route.SubscriptionPlans>() == true -> "Plans & Billing"
+                    currentDest?.hasRoute<Route.ProfileSettings>() == true -> "Profile & Settings"
+                    currentDest?.hasRoute<Route.AdminDashboard>() == true -> if (isPrimaryAdmin) "Admin Dashboard" else "Staff Console"
+                    else -> "SpeakMate AI"
+                }
+
+                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                    val useRail = maxWidth >= 720.dp
+
+                    Scaffold(
+                        containerColor = MaterialTheme.colorScheme.background,
+                        contentWindowInsets = if (isFullScreenCall) WindowInsets(0, 0, 0, 0) else WindowInsets.safeDrawing,
+                        snackbarHost = { SnackbarHost(snackbarHostState) },
+                        topBar = {
+                            if (!isTopLevel) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                                        .claySurface(
+                                            containerColor = MaterialTheme.colorScheme.surface,
+                                            cornerRadius = 24.dp,
+                                            shadowElevation = 9.dp
+                                        )
+                                ) {
+                                    TopAppBar(
+                                        colors = TopAppBarDefaults.topAppBarColors(
+                                            containerColor = Color.Transparent
+                                        ),
+                                        windowInsets = WindowInsets(0, 0, 0, 0),
+                                        title = { Text(screenTitle, fontWeight = FontWeight.ExtraBold) },
+                                        navigationIcon = {
+                                            IconButton(
+                                                onClick = { navController.navigateUp() },
+                                                modifier = Modifier
+                                                    .padding(start = 6.dp)
+                                                    .size(44.dp)
+                                                    .claySurface(
+                                                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                                        cornerRadius = 22.dp,
+                                                        shadowElevation = 5.dp
+                                                    )
+                                                    .testTag("topbar_back_button")
+                                            ) {
+                                                Icon(
+                                                    Icons.AutoMirrored.Filled.ArrowBack,
+                                                    contentDescription = "Navigate back"
+                                                )
+                                            }
+                                        },
+                                        actions = {
+                                            if (isAdmin && currentDest?.hasRoute<Route.AdminDashboard>() != true) {
+                                                ClayPillBadge(
+                                                    text = if (isPrimaryAdmin) "Admin" else "Staff",
+                                                    accentColor = Teal400,
+                                                    icon = Icons.Default.AdminPanelSettings,
+                                                    containerColor = MaterialTheme.colorScheme.secondary,
+                                                    onClick = { navController.navigate(Route.AdminDashboard) },
+                                                    modifier = Modifier.padding(end = 10.dp)
+                                                )
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+                        },
+                        bottomBar = {
+                            if (!useRail && !isFullScreenCall) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .navigationBarsPadding()
+                                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                                        .claySurface(
+                                            containerColor = MaterialTheme.colorScheme.surface,
+                                            cornerRadius = 28.dp,
+                                            shadowElevation = 11.dp
+                                        )
+                                ) {
+                                    NavigationBar(
+                                        containerColor = Color.Transparent,
+                                        tonalElevation = 0.dp,
+                                        windowInsets = WindowInsets(0, 0, 0, 0)
+                                    ) {
+                                        tabs.forEach { tab ->
+                                            val selected = when (tab.route) {
+                                                Route.Dashboard -> currentDest?.hasRoute<Route.Dashboard>() == true
+                                                Route.Tutor -> currentDest?.hasRoute<Route.Tutor>() == true
+                                                Route.Course -> currentDest?.hasRoute<Route.Course>() == true
+                                                Route.FluencyXRay -> currentDest?.hasRoute<Route.FluencyXRay>() == true
+                                                Route.ProfileSettings -> currentDest?.hasRoute<Route.ProfileSettings>() == true
+                                                else -> false
+                                            }
+                                            NavigationBarItem(
+                                                selected = selected,
+                                                onClick = {
+                                                    navController.navigate(tab.route) {
+                                                        popUpTo<Route.Dashboard> { saveState = true }
+                                                        launchSingleTop = true
+                                                        restoreState = true
+                                                    }
+                                                },
+                                                icon = { Icon(tab.icon, contentDescription = tab.label) },
+                                                label = { Text(tab.label) },
+                                                modifier = Modifier.testTag(tab.testTag)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    ) { innerPadding ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(innerPadding)
+                        ) {
+                            if (useRail && !isFullScreenCall) {
+                                Box(
+                                    modifier = Modifier
+                                        .padding(10.dp)
+                                        .claySurface(
+                                            containerColor = MaterialTheme.colorScheme.surface,
+                                            cornerRadius = 28.dp,
+                                            shadowElevation = 10.dp
+                                        )
+                                ) {
+                                    NavigationRail(containerColor = Color.Transparent) {
+                                        tabs.forEach { tab ->
+                                            val selected = when (tab.route) {
+                                                Route.Dashboard -> currentDest?.hasRoute<Route.Dashboard>() == true
+                                                Route.Tutor -> currentDest?.hasRoute<Route.Tutor>() == true
+                                                Route.Course -> currentDest?.hasRoute<Route.Course>() == true
+                                                Route.FluencyXRay -> currentDest?.hasRoute<Route.FluencyXRay>() == true
+                                                Route.ProfileSettings -> currentDest?.hasRoute<Route.ProfileSettings>() == true
+                                                else -> false
+                                            }
+                                            NavigationRailItem(
+                                                selected = selected,
+                                                onClick = {
+                                                    navController.navigate(tab.route) {
+                                                        popUpTo<Route.Dashboard> { saveState = true }
+                                                        launchSingleTop = true
+                                                        restoreState = true
+                                                    }
+                                                },
+                                                icon = { Icon(tab.icon, contentDescription = tab.label) },
+                                                label = { Text(tab.label) },
+                                                modifier = Modifier.testTag(tab.testTag)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            Column(modifier = Modifier.weight(1f).fillMaxSize()) {
+                                if (appCfg?.maintenanceMode == true && isAdmin) {
+                                    ClayCard(
+                                        containerColor = ClayPeachPastel,
+                                        cornerRadius = 20.dp,
+                                        shadowElevation = 6.dp,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 6.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 14.dp, vertical = 6.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Icon(
+                                                    Icons.Default.AdminPanelSettings,
+                                                    contentDescription = null,
+                                                    tint = Coral500,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Spacer(Modifier.width(8.dp))
+                                                Text(
+                                                    if (isPrimaryAdmin) "Maintenance Mode ACTIVE (Admin preview)" else "Maintenance Mode ACTIVE (Staff preview)",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = Coral500,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                            TextButton(
+                                                onClick = { navController.navigate(Route.AdminDashboard) }
+                                            ) {
+                                                Text("Controls")
+                                            }
+                                        }
+                                    }
+                                }
+                                NavHost(
+                                    navController = navController,
+                                    startDestination = Route.Dashboard,
+                                    modifier = Modifier.fillMaxSize()
+                                ) {
+                                    composable<Route.Dashboard> {
+                                        val lessons = (progressState as? UiState.Success)?.data.orEmpty()
+                                        val announcements = (announcementsState as? UiState.Success)?.data.orEmpty()
+                                        val config = (appConfigState as? UiState.Success<AppConfig?>)?.data
+                                        DashboardScreen(
+                                            profile = profile,
+                                            lessonProgress = lessons,
+                                            announcements = announcements,
+                                            appConfig = config,
+                                            isOnline = isOnline,
+                                            isAdmin = isAdmin,
+                                            isPrimaryAdmin = isPrimaryAdmin,
+                                            onNavigate = { route -> navController.navigate(route) }
+                                        )
+                                    }
+                                    composable<Route.Tutor> {
+                                        if (appCfg?.tutorEnabled == false && !isAdmin) {
+                                            AdminPausedModuleView(
+                                                moduleName = "AI Speaking Tutor",
+                                                onBack = { navController.navigateUp() }
+                                            )
+                                        } else {
+                                            TutorScreen(
+                                                viewModel = viewModel,
+                                                onStartVoiceCall = { navController.navigate(Route.AiVoiceCall) },
+                                                onStartAnimatedTutor = { navController.navigate(Route.AnimatedTutor) }
+                                            )
+                                        }
+                                    }
+                                    composable<Route.AiVoiceCall> {
+                                        if (appCfg?.tutorEnabled == false && !isAdmin) {
+                                            AdminPausedModuleView(
+                                                moduleName = "Live AI Voice Call",
+                                                onBack = { navController.navigateUp() }
+                                            )
+                                        } else {
+                                            AiVoiceCallScreen(
+                                                viewModel = viewModel,
+                                                onEndCall = { navController.navigateUp() }
+                                            )
+                                        }
+                                    }
+                                    composable<Route.AnimatedTutor> {
+                                        if (appCfg?.tutorEnabled == false && !isAdmin) {
+                                            AdminPausedModuleView(
+                                                moduleName = "Animated AI Tutor",
+                                                onBack = { navController.navigateUp() }
+                                            )
+                                        } else {
+                                            AnimatedAiTutorScreen(
+                                                viewModel = viewModel,
+                                                onClose = { navController.navigateUp() }
+                                            )
+                                        }
+                                    }
+                                    composable<Route.FluencyXRay> {
+                                        if (appCfg?.fluencyXRayEnabled == false && !isAdmin) {
+                                            AdminPausedModuleView(
+                                                moduleName = "60-Second Fluency X-Ray",
+                                                onBack = { navController.navigateUp() }
+                                            )
+                                        } else {
+                                            FluencyXRayScreen(viewModel = viewModel)
+                                        }
+                                    }
+                                    composable<Route.Course> {
+                                        if (appCfg?.courseEnabled == false && !isAdmin) {
+                                            AdminPausedModuleView(
+                                                moduleName = "120+ English Course",
+                                                onBack = { navController.navigateUp() }
+                                            )
+                                        } else {
+                                            CourseScreen(
+                                                viewModel = viewModel,
+                                                onOpenLesson = { lessonId ->
+                                                    navController.navigate(Route.LessonDetail(lessonId))
+                                                }
+                                            )
+                                        }
+                                    }
+                                    composable<Route.LessonDetail> { entry ->
+                                        if (appCfg?.courseEnabled == false && !isAdmin) {
+                                            AdminPausedModuleView(
+                                                moduleName = "120+ English Course",
+                                                onBack = { navController.navigateUp() }
+                                            )
+                                        } else {
+                                            val args = entry.toRoute<Route.LessonDetail>()
+                                            LessonDetailScreen(
+                                                lessonId = args.lessonId,
+                                                viewModel = viewModel,
+                                                onCompletedBack = { navController.navigateUp() }
+                                            )
+                                        }
+                                    }
+                                    composable<Route.GrammarMaster> {
+                                        if (appCfg?.grammarEnabled == false && !isAdmin) {
+                                            AdminPausedModuleView(
+                                                moduleName = "Grammar Master",
+                                                onBack = { navController.navigateUp() }
+                                            )
+                                        } else {
+                                            GrammarMasterScreen(viewModel = viewModel)
+                                        }
+                                    }
+                                    composable<Route.VocabularyBuilder> {
+                                        if (appCfg?.vocabularyEnabled == false && !isAdmin) {
+                                            AdminPausedModuleView(
+                                                moduleName = "Vocabulary Builder",
+                                                onBack = { navController.navigateUp() }
+                                            )
+                                        } else {
+                                            VocabularyBuilderScreen(viewModel = viewModel)
+                                        }
+                                    }
+                                    composable<Route.ReadingLab> {
+                                        if (appCfg?.readingLabEnabled == false && !isAdmin) {
+                                            AdminPausedModuleView(
+                                                moduleName = "Reading Lab",
+                                                onBack = { navController.navigateUp() }
+                                            )
+                                        } else {
+                                            ReadingLabScreen(viewModel = viewModel)
+                                        }
+                                    }
+                                    composable<Route.AiLessonGenerator> {
+                                        if (appCfg?.lessonGeneratorEnabled == false && !isAdmin) {
+                                            AdminPausedModuleView(
+                                                moduleName = "AI Lesson Generator",
+                                                onBack = { navController.navigateUp() }
+                                            )
+                                        } else {
+                                            AiLessonGeneratorScreen(viewModel = viewModel)
+                                        }
+                                    }
+                                    composable<Route.AiTeacher> {
+                                        if (appCfg?.aiTeacherEnabled == false && !isAdmin) {
+                                            AdminPausedModuleView(
+                                                moduleName = "AI English Teacher",
+                                                onBack = { navController.navigateUp() }
+                                            )
+                                        } else {
+                                            AiTeacherScreen(viewModel = viewModel)
+                                        }
+                                    }
+                                    composable<Route.Assessments> {
+                                        if (appCfg?.assessmentsEnabled == false && !isAdmin) {
+                                            AdminPausedModuleView(
+                                                moduleName = "Assessments & Quizzes",
+                                                onBack = { navController.navigateUp() }
+                                            )
+                                        } else {
+                                            AssessmentsScreen(
+                                                viewModel = viewModel,
+                                                onLaunchFluencyXRay = { navController.navigate(Route.FluencyXRay) }
+                                            )
+                                        }
+                                    }
+                                    composable<Route.ProgressGamification> {
+                                        ProgressGamificationScreen(viewModel = viewModel)
+                                    }
+                                    composable<Route.SubscriptionPlans> {
+                                        if (appCfg?.subscriptionsEnabled == false && !isAdmin) {
+                                            AdminPausedModuleView(
+                                                moduleName = "Plans & Upgrades",
+                                                onBack = { navController.navigateUp() }
+                                            )
+                                        } else {
+                                            SubscriptionPlansScreen(
+                                                viewModel = viewModel,
+                                                billingManager = billingManager,
+                                                adManager = adManager
+                                            )
+                                        }
+                                    }
+                                    composable<Route.ProfileSettings> {
+                                        ProfileSettingsScreen(
+                                            viewModel = viewModel,
+                                            onOpenSubscription = { navController.navigate(Route.SubscriptionPlans) },
+                                            onOpenAdmin = { navController.navigate(Route.AdminDashboard) }
+                                        )
+                                    }
+                                    composable<Route.AdminDashboard> {
+                                        AdminDashboardScreen(viewModel = viewModel)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AccessGateScreen(
+    icon: ImageVector,
+    title: String,
+    message: String,
+    onSignOut: () -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxSize()
+            .safeDrawingPadding(),
+        color = MaterialTheme.colorScheme.background
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            ClayCard(
+                cornerRadius = 30.dp,
+                shadowElevation = 12.dp,
+                modifier = Modifier.widthIn(max = 480.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(28.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    ClayIconOrb(
+                        icon = icon,
+                        contentDescription = null,
+                        accentColor = Coral500,
+                        size = 64.dp
+                    )
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    ClayButton(
+                        text = "Sign Out",
+                        icon = Icons.AutoMirrored.Filled.ExitToApp,
+                        containerColor = Sapphire800,
+                        onClick = onSignOut,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("access_gate_signout_button")
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminPausedModuleView(
+    moduleName: String,
+    onBack: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        ClayCard(
+            cornerRadius = 28.dp,
+            shadowElevation = 10.dp,
+            modifier = Modifier.widthIn(max = 460.dp)
+        ) {
+            Column(
+                modifier = Modifier.padding(26.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                ClayIconOrb(
+                    icon = Icons.Default.PauseCircle,
+                    contentDescription = null,
+                    accentColor = Coral500,
+                    size = 58.dp
+                )
+                Text(
+                    text = "$moduleName Paused",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center
+                )
+                Text(
+                    text = "This module is temporarily paused by the SpeakMate AI administrator. All other courses and tools remain open.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+                ClayButton(
+                    text = "Back to Dashboard",
+                    onClick = onBack,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+    }
+}

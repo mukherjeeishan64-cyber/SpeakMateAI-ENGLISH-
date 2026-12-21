@@ -1,0 +1,6 @@
+{
+  "name": "SpeakMate AI",
+  "description": "AI-powered native Android English learning and speaking tutor with real-time voice conversation, 60-Second Fluency X-Ray, A1-C2 curriculum, Grammar Master, Vocabulary Builder, Reading Lab, and personalized AI lessons.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
