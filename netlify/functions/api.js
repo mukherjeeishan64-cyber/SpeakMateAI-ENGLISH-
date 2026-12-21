@@ -1,39 +1,28 @@
-import { createNetlifyHandler } from "./adapter.js";
-
-let handlersPromise = null;
-
 /**
- * Lazily imports shared Firebase Admin handlers only after env validation passes,
- * preventing cold-start crashes if Netlify environment variables are not yet set.
+ * Temporary diagnostic webhook receiver for FamGateway on Netlify.
+ * - Logs incoming POST event.body to Netlify function logs
+ * - Always returns HTTP 200 with { "success": true }
+ * - No password, auth, or signature checks
+ *
+ * NOTE: Does NOT write to Firestore or activate Premium subscriptions.
+ * After confirming webhook delivery, restore the verified backend from
+ * netlify/payment-api.backup.js.
  */
-async function loadSharedHandlers() {
-  if (!handlersPromise) {
-    // Automatically derive PUBLIC_BACKEND_BASE_URL from Netlify's injected HTTPS URL when unset.
-    const netlifyUrl = String(process.env.URL || "").trim().replace(/\/+$/, "");
-    if (netlifyUrl.startsWith("https://")) {
-      if (!process.env.PUBLIC_BACKEND_BASE_URL) {
-        process.env.PUBLIC_BACKEND_BASE_URL = netlifyUrl;
-      }
-      const origins = String(process.env.ALLOWED_ORIGINS || "")
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean);
-      if (!origins.includes(netlifyUrl)) {
-        origins.push(netlifyUrl);
-        process.env.ALLOWED_ORIGINS = origins.join(",");
-      }
-    }
+export const handler = async (event) => {
+  const method = String(event?.httpMethod || "").toUpperCase();
 
-    handlersPromise = import("../../functions/handlers.js").catch((err) => {
-      handlersPromise = null;
-      throw err;
-    });
+  if (method === "POST") {
+    const bodyText = event?.isBase64Encoded
+      ? Buffer.from(event?.body || "", "base64").toString("utf8")
+      : (event?.body ?? "");
+    console.log(bodyText);
   }
-  return handlersPromise;
-}
 
-export const handler = createNetlifyHandler({
-  getService: loadSharedHandlers,
-  env: process.env,
-  logger: console
-});
+  return {
+    statusCode: 200,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    body: JSON.stringify({ success: true })
+  };
+};
