@@ -108,6 +108,7 @@ object FamGatewayApiClient {
         val planName: String,
         val tier: String,
         val amountInr: Double,
+        val payableAmountInr: Double = amountInr,
         val durationDays: Long,
         val qrUrl: String,
         val checkoutUrl: String,
@@ -115,7 +116,10 @@ object FamGatewayApiClient {
         val upiIntent: String,
         val expiresAtIst: String,
         val expiresAtMs: Long
-    )
+    ) {
+        val displayPayableInr: Double
+            get() = if (payableAmountInr > 0.0) payableAmountInr else amountInr
+    }
 
     data class VerifyOrderResponse(
         val status: String, // "PAID" | "PENDING" | "EXPIRED" | "FAILED"
@@ -198,6 +202,7 @@ object FamGatewayApiClient {
             planName = o.optString("planName", "Premium"),
             tier = o.optString("tier", "PREMIUM_MONTHLY"),
             amountInr = o.optDouble("amountInr", 0.0),
+            payableAmountInr = o.optDouble("payableAmountInr", o.optDouble("amountInr", 0.0)),
             durationDays = o.optLong("durationDays", 30L),
             qrUrl = o.optString("qrUrl"),
             checkoutUrl = o.optString("checkoutUrl"),

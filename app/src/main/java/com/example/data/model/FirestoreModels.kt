@@ -309,10 +309,14 @@ data class UserSubscription(
     val expiresAt: Timestamp? = null,
     val lastOrderId: String = "",
     val lastAmountInr: Double = 0.0,
+    val lastPaidAmountInr: Double? = null,
     val lastUtr: String = "",
     val fairUseDailyAiLimit: Long = 200L,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    val effectiveLastPaidAmountInr: Double
+        get() = lastPaidAmountInr?.takeIf { it > 0.0 } ?: lastAmountInr
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -324,6 +328,8 @@ data class PaymentOrder(
     val planName: String = "",
     val tier: String = "PREMIUM_MONTHLY",
     val amountInr: Double = 0.0,
+    val payableAmountInr: Double? = null,
+    val paidAmountInr: Double? = null,
     val durationDays: Long = 30L,
     val status: String = "PENDING",
     val qrUrl: String = "",
@@ -339,7 +345,14 @@ data class PaymentOrder(
     val grantedExpiresAtMs: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    val effectivePayableAmountInr: Double
+        get() = payableAmountInr?.takeIf { it > 0.0 } ?: amountInr
+
+    val effectivePaidAmountInr: Double?
+        get() = paidAmountInr?.takeIf { it > 0.0 }
+            ?: if (status == "PAID" && effectivePayableAmountInr > 0.0) effectivePayableAmountInr else null
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -352,6 +365,8 @@ data class PaymentTransaction(
     val planName: String = "",
     val tier: String = "PREMIUM_MONTHLY",
     val amountInr: Double = 0.0,
+    val payableAmountInr: Double? = null,
+    val paidAmountInr: Double? = null,
     val durationDays: Long = 30L,
     val status: String = "PAID",
     val refundStatus: String = "NONE",
@@ -364,4 +379,10 @@ data class PaymentTransaction(
     val expiresAtAfterGrant: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    val effectivePayableAmountInr: Double
+        get() = payableAmountInr?.takeIf { it > 0.0 } ?: amountInr
+
+    val effectivePaidAmountInr: Double
+        get() = paidAmountInr?.takeIf { it > 0.0 } ?: effectivePayableAmountInr
+}

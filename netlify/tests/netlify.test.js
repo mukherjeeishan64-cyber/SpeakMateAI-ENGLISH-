@@ -373,18 +373,22 @@ test("unauthenticated requests return 401 and non-admin requests return 403", as
 
 test("verifyFamOrder and GET /api/payments/famgateway/status activate Premium and stack renewals", async () => {
   let step = "paid_1";
-  const fetchMock = async () => ({
-    ok: true,
-    status: 200,
-    text: async () =>
-      JSON.stringify({
-        status: "success",
-        data:
-          step === "paid_1"
-            ? { amount: "99.00", utr: "NETLIFY_UTR_1", transaction_id: "NTXN_1", sender_name: "Alice" }
-            : { amount: "599.00", utr: "NETLIFY_UTR_2", transaction_id: "NTXN_2", sender_name: "Alice" }
-      })
-  });
+  const captured = [];
+  const fetchMock = async (url, options = {}) => {
+    captured.push({ url: String(url), options });
+    return {
+      ok: true,
+      status: 200,
+      text: async () =>
+        JSON.stringify({
+          status: "success",
+          data:
+            step === "paid_1"
+              ? { amount: "99.00", utr: "NETLIFY_UTR_1", transaction_id: "NTXN_1", sender_name: "Alice" }
+              : { amount: "599.00", utr: "NETLIFY_UTR_2", transaction_id: "NTXN_2", sender_name: "Alice" }
+        })
+    };
+  };
 
   const { db, handler, getNow, logs } = setupNetlifyHarness({ fetchImpl: fetchMock });
   await seedAlice(db);
@@ -434,6 +438,13 @@ test("verifyFamOrder and GET /api/payments/famgateway/status activate Premium an
   const secondBody = JSON.parse(secondRes.body);
   assert.equal(secondBody.status, "PAID");
   assert.equal(secondBody.expiresAtMs, expectedFirstExpiry + 365 * DAY_MS);
+
+  assert.equal(captured.length, 2);
+  for (const call of captured) {
+    assert.equal(call.url.includes("api_key"), false, "API key must not appear in URL");
+    assert.equal(call.url.includes(TEST_API_KEY), false, "Secret value must not appear in URL");
+    assert.equal(call.options?.headers?.["X-Api-Key"], TEST_API_KEY);
+  }
 
   assertNoSecretLeak([firstRes, secondRes], logs);
 });

@@ -104,13 +104,49 @@ export function verifyWebhookSignature(rawBody, signatureHeader, apiKey) {
 }
 
 /**
- * Converts INR numeric/string values safely to integer paise to prevent
- * floating-point rounding bugs or tampered amounts.
+ * UNVERIFIED DEFENSIVE LIMIT — NOT an official FamGateway specification.
+ * Official famgateway.in docs mention minor micro-paisa adjustments (e.g., +₹0.01)
+ * via Concurrency Engine 2.0, without specifying a maximum offset cap.
+ * Kept fail-closed at +99 paise until a higher bound is confirmed by provider docs
+ * or live payload evidence.
+ */
+export const MAX_PAYABLE_OFFSET_PAISE = 99;
+
+const STRICT_INR_PATTERN = /^\d+(?:\.\d{1,2})?$/;
+
+function isAmountPresent(value) {
+  if (value === undefined || value === null) return false;
+  if (typeof value === "string") return value.trim().length > 0;
+  return true;
+}
+
+/**
+ * Strictly converts INR numeric/string values to exact integer paise.
+ * Rejects malformed strings, scientific notation, negatives, zero,
+ * booleans/objects, and values with more than two decimal places.
  */
 export function toPaise(amount) {
-  const num = Number(amount);
-  if (!Number.isFinite(num) || num <= 0) return null;
-  return Math.round(num * 100);
+  if (amount === undefined || amount === null) return null;
+  if (typeof amount !== "number" && typeof amount !== "string") return null;
+
+  let raw;
+  if (typeof amount === "number") {
+    if (!Number.isFinite(amount) || amount <= 0) return null;
+    raw = String(amount);
+  } else {
+    raw = amount.trim();
+  }
+
+  if (!raw || !STRICT_INR_PATTERN.test(raw)) return null;
+
+  const [rupeesPart, paisePart = ""] = raw.split(".");
+  const rupees = Number(rupeesPart);
+  const paise = Number(paisePart.padEnd(2, "0"));
+  if (!Number.isSafeInteger(rupees) || !Number.isSafeInteger(paise)) return null;
+
+  const totalPaise = rupees * 100 + paise;
+  if (!Number.isSafeInteger(totalPaise) || totalPaise <= 0) return null;
+  return totalPaise;
 }
 
 export function validateOrderAmount(expectedPriceInr, receivedAmount) {
@@ -118,6 +154,183 @@ export function validateOrderAmount(expectedPriceInr, receivedAmount) {
   const received = toPaise(receivedAmount);
   if (expected === null || received === null) return false;
   return expected === received;
+}
+
+/**
+ * Validates FamGateway's assigned payable_amount against the original plan price.
+ * Allows only 0..maxOffsetPaise (default: 99 paise) above the base price.
+ */
+export function validatePayableIncrement(
+  basePriceInr,
+  payableAmount,
+  maxOffsetPaise = MAX_PAYABLE_OFFSET_PAISE
+) {
+  const basePaise = toPaise(basePriceInr);
+  if (basePaise === null) {
+    return { valid: false, reason: "invalid_base_amount" };
+  }
+  if (!isAmountPresent(payableAmount)) {
+    return {
+      valid: true,
+      provided: false,
+      basePaise,
+      payablePaise: basePaise,
+      offsetPaise: 0,
+      payableAmountInr: basePaise / 100
+    };
+  }
+  const payablePaise = toPaise(payableAmount);
+  if (payablePaise === null) {
+    return { valid: false, reason: "malformed_payable_amount" };
+  }
+  if (payablePaise < basePaise) {
+    return { valid: false, reason: "payable_below_base" };
+  }
+  const offsetPaise = payablePaise - basePaise;
+  if (offsetPaise > maxOffsetPaise) {
+    return { valid: false, reason: "payable_increment_exceeded" };
+  }
+  return {
+    valid: true,
+    provided: true,
+    basePaise,
+    payablePaise,
+    offsetPaise,
+    payableAmountInr: payablePaise / 100
+  };
+}
+
+/**
+ * Consistently validates reported payment amount fields (amount and/or payable_amount)
+ * from both FamGateway webhooks and verify-order responses against the stored order.
+ * Rejects missing, malformed, underpaid, overpaid, and conflicting amount fields.
+ */
+export function validateReportedPaymentAmount(
+  order,
+  { amount, payable_amount: payableAmount } = {},
+  maxOffsetPaise = MAX_PAYABLE_OFFSET_PAISE
+) {
+  const basePaise = toPaise(order?.amountInr);
+  if (basePaise === null) {
+    return {
+      valid: false,
+      reason: "invalid_order_amount",
+      expectedPayableInr: null,
+      paidAmountInr: null,
+      rawReceived: ""
+    };
+  }
+
+  const hasStoredPayable = isAmountPresent(order?.payableAmountInr);
+  const expectedPayablePaise = hasStoredPayable ? toPaise(order.payableAmountInr) : basePaise;
+  if (
+    expectedPayablePaise === null ||
+    expectedPayablePaise < basePaise ||
+    expectedPayablePaise - basePaise > maxOffsetPaise
+  ) {
+    return {
+      valid: false,
+      reason: "invalid_order_payable_amount",
+      expectedPayableInr: null,
+      paidAmountInr: null,
+      rawReceived: ""
+    };
+  }
+
+  const expectedPayableInr = expectedPayablePaise / 100;
+  const hasAmount = isAmountPresent(amount);
+  const hasPayable = isAmountPresent(payableAmount);
+
+  const formatRaw = () => {
+    const parts = [];
+    if (hasAmount) parts.push(`amount=${String(amount).trim()}`);
+    if (hasPayable) parts.push(`payable_amount=${String(payableAmount).trim()}`);
+    return parts.join(", ");
+  };
+
+  if (!hasAmount && !hasPayable) {
+    return {
+      valid: false,
+      reason: "missing_amount",
+      expectedPayableInr,
+      paidAmountInr: null,
+      rawReceived: ""
+    };
+  }
+
+  const amountPaise = hasAmount ? toPaise(amount) : null;
+  const payablePaise = hasPayable ? toPaise(payableAmount) : null;
+
+  if (hasAmount && amountPaise === null) {
+    return {
+      valid: false,
+      reason: "malformed_amount",
+      expectedPayableInr,
+      paidAmountInr: null,
+      rawReceived: formatRaw()
+    };
+  }
+  if (hasPayable && payablePaise === null) {
+    return {
+      valid: false,
+      reason: "malformed_payable_amount",
+      expectedPayableInr,
+      paidAmountInr: null,
+      rawReceived: formatRaw()
+    };
+  }
+
+  if (hasAmount && hasPayable) {
+    if (payablePaise !== expectedPayablePaise) {
+      return {
+        valid: false,
+        reason: amountPaise === basePaise || amountPaise === expectedPayablePaise
+          ? "conflicting_amount_fields"
+          : "amount_mismatch",
+        expectedPayableInr,
+        paidAmountInr: null,
+        rawReceived: formatRaw()
+      };
+    }
+    // Accept amount equal to either base price (original order price) or exact payable amount.
+    if (amountPaise !== expectedPayablePaise && amountPaise !== basePaise) {
+      return {
+        valid: false,
+        reason: "conflicting_amount_fields",
+        expectedPayableInr,
+        paidAmountInr: null,
+        rawReceived: formatRaw()
+      };
+    }
+    return {
+      valid: true,
+      reason: null,
+      expectedPayableInr,
+      paidPaise: expectedPayablePaise,
+      paidAmountInr: expectedPayableInr,
+      rawReceived: formatRaw()
+    };
+  }
+
+  const reportedPaise = hasPayable ? payablePaise : amountPaise;
+  if (reportedPaise !== expectedPayablePaise) {
+    return {
+      valid: false,
+      reason: "amount_mismatch",
+      expectedPayableInr,
+      paidAmountInr: null,
+      rawReceived: formatRaw()
+    };
+  }
+
+  return {
+    valid: true,
+    reason: null,
+    expectedPayableInr,
+    paidPaise: expectedPayablePaise,
+    paidAmountInr: expectedPayableInr,
+    rawReceived: formatRaw()
+  };
 }
 
 /**

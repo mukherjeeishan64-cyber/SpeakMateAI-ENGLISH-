@@ -542,3 +542,192 @@ test("admin plan management blocks deactivating/deleting last active plan and re
   );
   assert.equal(buyInactive.statusCode, 409);
 });
+
+test("incremental payable_amount (₹99 -> ₹99.03) is stored separately, validated strictly, and rejects invalid provider increments", async () => {
+  let providerPayable = "99.03";
+  let verifyPayload = { status: "success", data: { amount: "99.00", payable_amount: "99.03", utr: "UTR_PARITY_VERIFY" } };
+  const fetchMock = async (url) => {
+    if (url.includes("/api/create-order")) {
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({
+          status: "success",
+          data: {
+            order_id: providerPayable === "99.03" ? "fg_INC_OK" : "fg_INC_BAD",
+            payable_amount: providerPayable,
+            qr_url: "https://famgateway.in/qr/inc.png",
+            upi_intent: "upi://pay?pa=merchant@upi&am=99.03"
+          }
+        })
+      };
+    }
+    return { ok: true, status: 200, text: async () => JSON.stringify(verifyPayload) };
+  };
+
+  const { db, service } = setupHarness(1_700_000_000_000, fetchMock);
+  await seedAlice(db);
+
+  // Order creation with invalid increment (> 99 paise) -> 502, nothing persisted
+  providerPayable = "100.00";
+  const badCreate = makeRes();
+  await service.handleCreateFamOrder(
+    { method: "POST", headers: { authorization: "Bearer alice_token" }, body: { planId: "monthly" } },
+    badCreate
+  );
+  assert.equal(badCreate.statusCode, 502);
+  assert.equal((await db.collection("payment_orders").doc("fg_INC_BAD").get()).exists, false);
+
+  // Order creation with valid +3 paise increment (₹99 -> ₹99.03) stores both separately
+  providerPayable = "99.03";
+  const okCreate = makeRes();
+  await service.handleCreateFamOrder(
+    { method: "POST", headers: { authorization: "Bearer alice_token" }, body: { planId: "monthly" } },
+    okCreate
+  );
+  assert.equal(okCreate.statusCode, 200);
+  assert.equal(okCreate.body.order.amountInr, 99);
+  assert.equal(okCreate.body.order.payableAmountInr, 99.03);
+  const storedOrder = (await db.collection("payment_orders").doc("fg_INC_OK").get()).data();
+  assert.equal(storedOrder.amountInr, 99);
+  assert.equal(storedOrder.payableAmountInr, 99.03);
+  assert.equal(storedOrder.payableOffsetPaise, 3);
+
+  // Underpayment (99.00) and overpayment (99.04) rejected identically via verify-order and webhook
+  verifyPayload = { status: "success", data: { amount: "99.00", utr: "UTR_UNDER" } };
+  const underRes = makeRes();
+  await service.handleVerifyFamOrder(
+    { method: "POST", headers: { authorization: "Bearer alice_token" }, body: { orderId: "fg_INC_OK" } },
+    underRes
+  );
+  assert.equal(underRes.statusCode, 409);
+
+  verifyPayload = { status: "success", data: { amount: "99.04", utr: "UTR_OVER" } };
+  const overVerifyRes = makeRes();
+  await service.handleVerifyFamOrder(
+    { method: "POST", headers: { authorization: "Bearer alice_token" }, body: { orderId: "fg_INC_OK" } },
+    overVerifyRes
+  );
+  assert.equal(overVerifyRes.statusCode, 409);
+
+  const overHookPayload = { event: "payment.success", order_id: "fg_INC_OK", amount: "99.04", utr: "UTR_OVER" };
+  const signedOver = signWebhook(overHookPayload);
+  const overHookRes = makeRes();
+  await service.handleFamgatewayWebhook(
+    { method: "POST", headers: { "x-famgateway-signature": signedOver.sig }, rawBody: signedOver.rawBody, body: overHookPayload },
+    overHookRes
+  );
+  assert.equal(overHookRes.statusCode, 409);
+  assert.equal(overHookRes.body.status, "amount_mismatch");
+
+  // Conflicting amount & payable_amount rejected identically via webhook AND verify-order
+  verifyPayload = { status: "success", data: { amount: "99.00", payable_amount: "99.05", utr: "UTR_CONFLICT" } };
+  const verifyConflict = makeRes();
+  await service.handleVerifyFamOrder(
+    { method: "POST", headers: { authorization: "Bearer alice_token" }, body: { orderId: "fg_INC_OK" } },
+    verifyConflict
+  );
+  assert.equal(verifyConflict.statusCode, 409);
+
+  const conflictHookPayload = { event: "payment.success", order_id: "fg_INC_OK", amount: "99.00", payable_amount: "99.05", utr: "UTR_CONFLICT" };
+  const signedConflict = signWebhook(conflictHookPayload);
+  const hookConflict = makeRes();
+  await service.handleFamgatewayWebhook(
+    { method: "POST", headers: { "x-famgateway-signature": signedConflict.sig }, rawBody: signedConflict.rawBody, body: conflictHookPayload },
+    hookConflict
+  );
+  assert.equal(hookConflict.statusCode, 409);
+  assert.equal(hookConflict.body.status, "amount_mismatch");
+
+  // Valid payment fulfills identically and stores original amountInr + payableAmountInr + paidAmountInr
+  const validHookPayload = { event: "payment.success", order_id: "fg_INC_OK", amount: "99.00", payable_amount: "99.03", utr: "UTR_INC_PAID" };
+  const signedValid = signWebhook(validHookPayload);
+  const hookOk = makeRes();
+  await service.handleFamgatewayWebhook(
+    { method: "POST", headers: { "x-famgateway-signature": signedValid.sig }, rawBody: signedValid.rawBody, body: validHookPayload },
+    hookOk
+  );
+  assert.equal(hookOk.statusCode, 200);
+  assert.equal(hookOk.body.status, "fulfilled");
+
+  const paidOrder = (await db.collection("payment_orders").doc("fg_INC_OK").get()).data();
+  assert.equal(paidOrder.amountInr, 99);
+  assert.equal(paidOrder.payableAmountInr, 99.03);
+  assert.equal(paidOrder.paidAmountInr, 99.03);
+  const paidTxn = (await db.collection("payment_transactions").doc("utr_UTR_INC_PAID").get()).data();
+  assert.equal(paidTxn.amountInr, 99);
+  assert.equal(paidTxn.payableAmountInr, 99.03);
+  assert.equal(paidTxn.paidAmountInr, 99.03);
+
+  // Duplicate UTR replay remains blocked even for incremented orders
+  await db.collection("payment_orders").doc("fg_INC_DUP").set({
+    orderId: "fg_INC_DUP", uid: "alice", planId: "monthly", planName: "Monthly", tier: "PREMIUM_MONTHLY",
+    amountInr: 99, payableAmountInr: 99.03, durationDays: 30, status: "PENDING"
+  });
+  const dupPayload = { event: "payment.success", order_id: "fg_INC_DUP", amount: "99.03", utr: "UTR_INC_PAID" };
+  const signedDup = signWebhook(dupPayload);
+  const dupRes = makeRes();
+  await service.handleFamgatewayWebhook(
+    { method: "POST", headers: { "x-famgateway-signature": signedDup.sig }, rawBody: signedDup.rawBody, body: dupPayload },
+    dupRes
+  );
+  assert.equal(dupRes.statusCode, 409);
+  assert.equal(dupRes.body.status, "duplicate_utr");
+});
+
+test("verify-order sends API key only in X-Api-Key header and never in query string", async () => {
+  const captured = [];
+  const fetchMock = async (url, options = {}) => {
+    captured.push({ url, options });
+    return {
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({
+        status: "success",
+        data: { amount: "99.00", utr: "UTR_HDR_ONLY", transaction_id: "TXN_HDR" }
+      })
+    };
+  };
+
+  const { db, service } = setupHarness(1_700_000_000_000, fetchMock);
+  await seedAlice(db);
+  // Legacy order without payableAmountInr
+  await db.collection("payment_orders").doc("fg_HDR_ONLY").set({
+    orderId: "fg_HDR_ONLY",
+    uid: "alice",
+    planId: "monthly",
+    planName: "Monthly",
+    tier: "PREMIUM_MONTHLY",
+    amountInr: 99,
+    durationDays: 30,
+    status: "PENDING"
+  });
+
+  const res = makeRes();
+  await service.handleVerifyFamOrder(
+    { method: "POST", headers: { authorization: "Bearer alice_token" }, body: { orderId: "fg_HDR_ONLY" } },
+    res
+  );
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.status, "PAID");
+  assert.equal(captured.length, 1);
+
+  const reqUrl = String(captured[0].url);
+  assert.equal(reqUrl.includes("verify-order.php"), true);
+  assert.equal(reqUrl.includes("order_id=fg_HDR_ONLY"), true);
+  assert.equal(reqUrl.includes("api_key"), false, "API key query param must not be present in URL");
+  assert.equal(reqUrl.includes(TEST_API_KEY), false, "API key value must not be present in URL");
+  assert.equal(captured[0].options?.headers?.["X-Api-Key"], TEST_API_KEY);
+
+  // Confirm legacy order fulfills and persists all three reconciliation fields
+  const orderAfter = (await db.collection("payment_orders").doc("fg_HDR_ONLY").get()).data();
+  assert.equal(orderAfter.amountInr, 99);
+  assert.equal(orderAfter.paidAmountInr, 99);
+  const txnAfter = (await db.collection("payment_transactions").doc("utr_UTR_HDR_ONLY").get()).data();
+  assert.equal(txnAfter.amountInr, 99);
+  assert.equal(txnAfter.payableAmountInr, 99);
+  assert.equal(txnAfter.paidAmountInr, 99);
+  const subAfter = (await db.collection("subscriptions").doc("alice").get()).data();
+  assert.equal(subAfter.lastAmountInr, 99);
+  assert.equal(subAfter.lastPaidAmountInr, 99);
+});

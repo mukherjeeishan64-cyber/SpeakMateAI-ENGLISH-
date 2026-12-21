@@ -1,9 +1,11 @@
 package com.example
 
 import com.example.data.model.PaymentOrder
+import com.example.data.model.PaymentTransaction
 import com.example.data.model.SubscriptionPlan
 import com.example.data.model.UserProfile
 import com.example.data.model.UserSubscription
+import com.example.ui.screens.PaymentReconciliation
 import com.google.firebase.Timestamp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -111,5 +113,81 @@ class SubscriptionAccessTest {
         assertEquals("PREMIUM_WEEKLY", order.tier)
         assertEquals(49.0, order.amountInr, 0.001)
         assertEquals("PENDING", order.status)
+    }
+
+    @Test
+    fun reconciliationDisplaysAllThreeAmountsForHistoryAndAdminViews() {
+        val txn = PaymentTransaction(
+            transactionId = "utr_1",
+            orderId = "fg_INC_1",
+            amountInr = 99.0,
+            payableAmountInr = 99.03,
+            paidAmountInr = 99.03,
+            status = "PAID"
+        )
+        assertEquals("Plan ₹99 • Payable ₹99.03 • Paid ₹99.03", PaymentReconciliation.forTransaction(txn))
+        assertEquals(99.03, txn.effectivePaidAmountInr, 0.001)
+
+        val pendingOrder = PaymentOrder(
+            orderId = "fg_INC_2",
+            amountInr = 99.0,
+            payableAmountInr = 99.05,
+            paidAmountInr = null,
+            status = "PENDING"
+        )
+        assertEquals("Plan ₹99 • Payable ₹99.05 • Paid —", PaymentReconciliation.forOrder(pendingOrder))
+        assertEquals(99.05, pendingOrder.effectivePayableAmountInr, 0.001)
+
+        val sub = UserSubscription(
+            userId = "u1",
+            lastAmountInr = 99.0,
+            lastPaidAmountInr = 99.03,
+            active = true,
+            status = "ACTIVE"
+        )
+        assertEquals("Last Plan ₹99 • Paid ₹99.03", PaymentReconciliation.forSubscription(sub))
+        assertEquals(99.03, sub.effectiveLastPaidAmountInr, 0.001)
+    }
+
+    @Test
+    fun legacyRecordsWithoutPayableAndPaidFieldsRemainCompatible() {
+        val legacyTxn = PaymentTransaction(
+            transactionId = "utr_legacy",
+            orderId = "fg_LEG_1",
+            amountInr = 99.0,
+            payableAmountInr = null,
+            paidAmountInr = null,
+            status = "PAID"
+        )
+        assertEquals(99.0, legacyTxn.effectivePayableAmountInr, 0.001)
+        assertEquals(99.0, legacyTxn.effectivePaidAmountInr, 0.001)
+        assertEquals(
+            "Plan ₹99 • Payable ₹99 (legacy) • Paid ₹99 (legacy)",
+            PaymentReconciliation.forTransaction(legacyTxn)
+        )
+
+        val legacyPendingOrder = PaymentOrder(
+            orderId = "fg_LEG_2",
+            amountInr = 49.0,
+            payableAmountInr = null,
+            paidAmountInr = null,
+            status = "PENDING"
+        )
+        assertEquals(49.0, legacyPendingOrder.effectivePayableAmountInr, 0.001)
+        assertEquals(null, legacyPendingOrder.effectivePaidAmountInr)
+        assertEquals(
+            "Plan ₹49 • Payable ₹49 (legacy) • Paid —",
+            PaymentReconciliation.forOrder(legacyPendingOrder)
+        )
+
+        val legacySub = UserSubscription(
+            userId = "u_legacy",
+            lastAmountInr = 599.0,
+            lastPaidAmountInr = null,
+            active = true,
+            status = "ACTIVE"
+        )
+        assertEquals(599.0, legacySub.effectiveLastPaidAmountInr, 0.001)
+        assertEquals("Last Plan ₹599 • Paid ₹599 (legacy)", PaymentReconciliation.forSubscription(legacySub))
     }
 }

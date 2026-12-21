@@ -73,13 +73,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-internal fun formatInr(amount: Double): String {
-    return if (amount % 1.0 == 0.0) {
-        "₹${amount.toLong()}"
-    } else {
-        "₹${String.format(Locale.US, "%.2f", amount)}"
-    }
-}
+internal fun formatInr(amount: Double): String = PaymentReconciliation.formatInr(amount)
 
 internal fun formatDateTime(millis: Long?): String {
     if (millis == null || millis <= 0L) return "—"
@@ -177,8 +171,9 @@ fun FamGatewayPaymentFlowCard(
                         )
                     }
 
+                    val payableInr = order.displayPayableInr
                     Text(
-                        "${order.planName} • ${formatInr(order.amountInr)}",
+                        "${order.planName} • ${formatInr(payableInr)}",
                         style = MaterialTheme.typography.titleMedium,
                         color = Gold500,
                         fontWeight = FontWeight.Bold
@@ -201,7 +196,7 @@ fun FamGatewayPaymentFlowCard(
                         ) {
                             AsyncImage(
                                 model = order.qrUrl,
-                                contentDescription = "Dynamic UPI payment QR code for ${formatInr(order.amountInr)}",
+                                contentDescription = "Dynamic UPI payment QR code for ${formatInr(payableInr)}",
                                 modifier = Modifier.size(196.dp),
                                 contentScale = ContentScale.Fit
                             )
@@ -225,7 +220,7 @@ fun FamGatewayPaymentFlowCard(
 
                     if (order.upiIntent.startsWith("upi://")) {
                         ClayButton(
-                            text = "Open UPI App (${formatInr(order.amountInr)})",
+                            text = "Open UPI App (${formatInr(payableInr)})",
                             containerColor = Gold500,
                             contentColor = Sapphire950,
                             onClick = {
@@ -639,8 +634,13 @@ fun PaymentHistorySection(
                     ) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text(txn.planName.ifBlank { tierLabel(txn.tier) }, fontWeight = FontWeight.SemiBold)
-                            Text(formatInr(txn.amountInr), color = Emerald500, fontWeight = FontWeight.Bold)
+                            Text(formatInr(txn.effectivePaidAmountInr), color = Emerald500, fontWeight = FontWeight.Bold)
                         }
+                        Text(
+                            PaymentReconciliation.forTransaction(txn),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
                         Text(
                             "PAID • Order ${txn.orderId}" + if (txn.utr.isNotBlank()) " • UTR ${txn.utr}" else "",
                             style = MaterialTheme.typography.labelSmall,
@@ -686,8 +686,13 @@ fun PaymentHistorySection(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(Modifier.weight(1f)) {
-                            Text("${order.planName} • ${formatInr(order.amountInr)}", style = MaterialTheme.typography.bodyMedium)
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("${order.planName} • ${formatInr(order.effectivePayableAmountInr)}", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                PaymentReconciliation.forOrder(order),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                             Text(
                                 "${order.status} • Order ${order.orderId}",
                                 style = MaterialTheme.typography.labelSmall,

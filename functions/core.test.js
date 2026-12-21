@@ -4,13 +4,17 @@ import crypto from "node:crypto";
 
 import {
   DAY_MS,
+  MAX_PAYABLE_OFFSET_PAISE,
   buildDefaultPlans,
   canChangePlanAvailability,
   computeStackedExpiry,
   isSubscriptionCurrentlyActive,
   normalizeFamGatewayStatus,
+  toPaise,
   validateOrderAmount,
+  validatePayableIncrement,
   validatePlanInput,
+  validateReportedPaymentAmount,
   verifyWebhookSignature
 } from "./core.js";
 
@@ -34,14 +38,83 @@ test("HMAC-SHA256 webhook verification rejects tampered body, wrong secret, miss
   assert.equal(verifyWebhookSignature(rawBody, validSig.slice(0, 32), TEST_SECRET), false);
 });
 
-test("Order amount validation matches paise-exact INR amounts and rejects tampering", () => {
+test("Order amount validation matches paise-exact INR amounts and rejects tampering and malformed values", () => {
   assert.equal(validateOrderAmount(49, "49.00"), true);
   assert.equal(validateOrderAmount(99, 99), true);
   assert.equal(validateOrderAmount(599, "599.0"), true);
+  assert.equal(validateOrderAmount(99, "99.03"), false);
   assert.equal(validateOrderAmount(99, "98.99"), false);
   assert.equal(validateOrderAmount(99, "0"), false);
   assert.equal(validateOrderAmount(599, "-599"), false);
   assert.equal(validateOrderAmount(49, "abc"), false);
+
+  // Strict parsing rejects scientific notation, >2 decimals, currency suffixes, booleans, empty strings
+  for (const bad of ["99.004", "9.9e1", "1e2", "99.00INR", "NaN", "Infinity", "+99", "1,000", ".99", "99.", "", null, undefined, true, {}]) {
+    assert.equal(toPaise(bad), null, `Expected toPaise(${String(bad)}) to be null`);
+  }
+  assert.equal(toPaise("99.03"), 9903);
+  assert.equal(toPaise(99.03), 9903);
+});
+
+test("validatePayableIncrement enforces 0..99 paise bounds above original plan price", () => {
+  assert.deepEqual(validatePayableIncrement(99, undefined), {
+    valid: true,
+    provided: false,
+    basePaise: 9900,
+    payablePaise: 9900,
+    offsetPaise: 0,
+    payableAmountInr: 99
+  });
+  assert.equal(validatePayableIncrement(99, "99.03").payableAmountInr, 99.03);
+  assert.equal(validatePayableIncrement(99, "99.03").offsetPaise, 3);
+  assert.equal(validatePayableIncrement(99, "99.99").valid, true);
+  assert.equal(validatePayableIncrement(99, "99.99").offsetPaise, 99);
+
+  // Rejects increment above 99 paise, below base, or malformed
+  assert.equal(validatePayableIncrement(99, "100.00").valid, false);
+  assert.equal(validatePayableIncrement(99, "100.00").reason, "payable_increment_exceeded");
+  assert.equal(validatePayableIncrement(99, "98.99").valid, false);
+  assert.equal(validatePayableIncrement(99, "98.99").reason, "payable_below_base");
+  assert.equal(validatePayableIncrement(99, "99.005").valid, false);
+  assert.equal(validatePayableIncrement(99, "9.9e1").valid, false);
+});
+
+test("validateReportedPaymentAmount handles incremental payable amounts, empty-string fallback, and conflicts", () => {
+  const order = { amountInr: 99, payableAmountInr: 99.03 };
+
+  // Valid representations
+  assert.equal(validateReportedPaymentAmount(order, { amount: "99.03" }).paidAmountInr, 99.03);
+  assert.equal(validateReportedPaymentAmount(order, { payable_amount: "99.03" }).paidAmountInr, 99.03);
+  assert.equal(validateReportedPaymentAmount(order, { amount: "", payable_amount: "99.03" }).paidAmountInr, 99.03);
+  assert.equal(validateReportedPaymentAmount(order, { amount: "99.00", payable_amount: "99.03" }).paidAmountInr, 99.03);
+  assert.equal(validateReportedPaymentAmount(order, { amount: "99.03", payable_amount: "99.03" }).paidAmountInr, 99.03);
+
+  // Underpayment & overpayment rejected
+  assert.equal(validateReportedPaymentAmount(order, { amount: "99.00" }).valid, false);
+  assert.equal(validateReportedPaymentAmount(order, { amount: "99.02" }).valid, false);
+  assert.equal(validateReportedPaymentAmount(order, { amount: "99.04" }).valid, false);
+  assert.equal(validateReportedPaymentAmount(order, { payable_amount: "99.04" }).valid, false);
+
+  // Conflicting amount vs payable_amount rejected
+  assert.equal(validateReportedPaymentAmount(order, { amount: "99.00", payable_amount: "99.05" }).reason, "conflicting_amount_fields");
+  assert.equal(validateReportedPaymentAmount(order, { amount: "99.05", payable_amount: "99.03" }).reason, "conflicting_amount_fields");
+  assert.equal(validateReportedPaymentAmount({ amountInr: 99, payableAmountInr: 99 }, { amount: "99.00", payable_amount: "99.05" }).reason, "conflicting_amount_fields");
+
+  // Missing & malformed rejected
+  assert.equal(validateReportedPaymentAmount(order, {}).reason, "missing_amount");
+  assert.equal(validateReportedPaymentAmount(order, { amount: "99.034" }).reason, "malformed_amount");
+  assert.equal(validateReportedPaymentAmount(order, { payable_amount: "9.903e1" }).reason, "malformed_payable_amount");
+
+  // Tampered stored payableAmountInr beyond 99 paise rejected
+  assert.equal(MAX_PAYABLE_OFFSET_PAISE, 99);
+  assert.equal(validateReportedPaymentAmount({ amountInr: 99, payableAmountInr: 105 }, { amount: "105.00" }).reason, "invalid_order_payable_amount");
+
+  // Legacy order without payableAmountInr falls back cleanly to original amountInr
+  const legacyOrder = { amountInr: 99 };
+  assert.equal(validateReportedPaymentAmount(legacyOrder, { amount: "99.00" }).valid, true);
+  assert.equal(validateReportedPaymentAmount(legacyOrder, { amount: "99.00" }).paidAmountInr, 99);
+  assert.equal(validateReportedPaymentAmount(legacyOrder, { amount: "99.03" }).reason, "amount_mismatch");
+  assert.equal(validateReportedPaymentAmount(legacyOrder, { amount: "99.00", payable_amount: "99.03" }).reason, "conflicting_amount_fields");
 });
 
 test("Renewal stacking extends active subscription without losing remaining days", () => {

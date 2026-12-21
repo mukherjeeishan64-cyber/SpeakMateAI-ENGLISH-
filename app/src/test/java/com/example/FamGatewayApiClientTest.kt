@@ -108,4 +108,27 @@ class FamGatewayApiClientTest {
                 .message.orEmpty().contains("Network error", ignoreCase = true)
         )
     }
+
+    @Test
+    fun displayPayableInrUsesAssignedPayableAmountWhenPresent() {
+        val baseOrder = FamGatewayApiClient.CreatedOrderResponse(
+            orderId = "fg_1",
+            planId = "monthly",
+            planName = "Monthly",
+            tier = "PREMIUM_MONTHLY",
+            amountInr = 99.0,
+            durationDays = 30L,
+            qrUrl = "",
+            checkoutUrl = "",
+            upiId = "",
+            upiIntent = "",
+            expiresAtIst = "",
+            expiresAtMs = 0L
+        )
+        assertEquals(99.0, baseOrder.displayPayableInr, 0.0001)
+
+        val incrementedOrder = baseOrder.copy(payableAmountInr = 99.03)
+        assertEquals(99.0, incrementedOrder.amountInr, 0.0001)
+        assertEquals(99.03, incrementedOrder.displayPayableInr, 0.0001)
+    }
 }

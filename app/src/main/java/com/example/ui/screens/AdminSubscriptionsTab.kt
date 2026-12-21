@@ -78,7 +78,7 @@ fun AdminSubscriptionsTab(
         it.active && (it.expiresAt?.toDate()?.time ?: 0L) > System.currentTimeMillis()
     }
     val totalRevenue = transactions.filter { it.status == "PAID" && it.refundStatus != "REFUNDED" }
-        .sumOf { it.amountInr }
+        .sumOf { it.effectivePaidAmountInr }
     val failedOrdersCount = orders.count { it.status == "FAILED" || it.status == "EXPIRED" }
 
     val filteredTxns = remember(transactions, search, txnFilter) {
@@ -252,13 +252,20 @@ fun AdminSubscriptionsTab(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(Modifier.weight(1f)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(name, fontWeight = FontWeight.SemiBold)
                         Text(
                             "${tierLabel(sub.tier)} • ${sub.status} • Exp: ${formatDateOnly(sub.expiresAt?.toDate()?.time)}",
                             style = MaterialTheme.typography.labelSmall,
                             color = if (sub.active) Emerald500 else MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        if (sub.lastAmountInr > 0.0 || sub.lastPaidAmountInr != null) {
+                            Text(
+                                PaymentReconciliation.forSubscription(sub),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                     Icon(
                         Icons.Default.WorkspacePremium,
@@ -281,8 +288,13 @@ fun AdminSubscriptionsTab(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(Modifier.weight(1f)) {
-                            Text("${order.planName} — ${formatInr(order.amountInr)}", fontWeight = FontWeight.SemiBold)
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("${order.planName} — ${formatInr(order.effectivePayableAmountInr)}", fontWeight = FontWeight.SemiBold)
+                            Text(
+                                PaymentReconciliation.forOrder(order),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                             Text(
                                 "${order.status} • Order ${order.orderId} • UID ${order.uid.take(10)}…",
                                 style = MaterialTheme.typography.labelSmall,
@@ -303,7 +315,7 @@ fun AdminSubscriptionsTab(
                 ClayCard(Modifier.fillMaxWidth(), cornerRadius = 18.dp, shadowElevation = 5.dp) {
                     Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("${txn.planName} • ${formatInr(txn.amountInr)}", fontWeight = FontWeight.SemiBold)
+                            Text("${txn.planName} • ${formatInr(txn.effectivePaidAmountInr)}", fontWeight = FontWeight.SemiBold)
                             Text(
                                 if (txn.refundStatus != "NONE") txn.refundStatus else txn.status,
                                 style = MaterialTheme.typography.labelMedium,
@@ -311,6 +323,11 @@ fun AdminSubscriptionsTab(
                                 fontWeight = FontWeight.Bold
                             )
                         }
+                        Text(
+                            PaymentReconciliation.forTransaction(txn),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
                         Text(
                             "Order: ${txn.orderId} • UTR: ${txn.utr.ifBlank { "—" }} • ${txn.senderName}",
                             style = MaterialTheme.typography.labelSmall,

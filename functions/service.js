@@ -5,8 +5,9 @@ import {
   isSubscriptionCurrentlyActive,
   normalizeFamGatewayStatus,
   safeString,
-  validateOrderAmount,
+  validatePayableIncrement,
   validatePlanInput,
+  validateReportedPaymentAmount,
   verifyWebhookSignature
 } from "./core.js";
 
@@ -123,6 +124,8 @@ export function createPaymentService({
   async function fulfillVerifiedOrder({
     orderId,
     paidAmount,
+    reportedAmount,
+    reportedPayableAmount,
     utr,
     gatewayTxnId,
     senderName,
@@ -151,12 +154,19 @@ export function createPaymentService({
         };
       }
 
-      if (!validateOrderAmount(order.amountInr, paidAmount)) {
+      const amountCheck = validateReportedPaymentAmount(order, {
+        amount: reportedAmount !== undefined ? reportedAmount : paidAmount,
+        payable_amount: reportedPayableAmount
+      });
+
+      if (!amountCheck.valid) {
         tx.set(db.collection("payment_security_events").doc(), {
           type: "AMOUNT_MISMATCH",
+          reason: amountCheck.reason,
           orderId,
           expectedInr: order.amountInr,
-          receivedAmount: safeString(paidAmount, 32),
+          expectedPayableInr: order.payableAmountInr ?? order.amountInr,
+          receivedAmount: safeString(amountCheck.rawReceived, 64),
           source,
           createdAt: serverTimestamp()
         });
@@ -193,6 +203,7 @@ export function createPaymentService({
 
       tx.update(orderRef, {
         status: "PAID",
+        paidAmountInr: amountCheck.paidAmountInr,
         utr: cleanUtr,
         gatewayTransactionId: safeString(gatewayTxnId, 100),
         senderName: safeString(senderName, 80),
@@ -213,6 +224,8 @@ export function createPaymentService({
           planName: order.planName,
           tier: order.tier,
           amountInr: order.amountInr,
+          payableAmountInr: amountCheck.expectedPayableInr,
+          paidAmountInr: amountCheck.paidAmountInr,
           durationDays: order.durationDays,
           status: "PAID",
           refundStatus: "NONE",
@@ -243,6 +256,7 @@ export function createPaymentService({
           expiresAt: newExpiryTs,
           lastOrderId: orderId,
           lastAmountInr: order.amountInr,
+          lastPaidAmountInr: amountCheck.paidAmountInr,
           lastUtr: cleanUtr,
           fairUseDailyAiLimit: order.fairUseDailyAiLimit || 200,
           updatedAt: serverTimestamp()
@@ -362,6 +376,17 @@ export function createPaymentService({
       }
 
       const orderId = safeString(data.order_id, 64);
+      const payableCheck = validatePayableIncrement(plan.priceInr, data.payable_amount);
+      if (!payableCheck.valid) {
+        logWarn("FamGateway returned invalid payable_amount", {
+          reason: payableCheck.reason,
+          baseInr: Number(plan.priceInr)
+        });
+        const err = new Error("Payment provider returned an invalid payable amount. Please try again.");
+        err.status = 502;
+        throw err;
+      }
+
       const expiresAtMs = nowMs() + 10 * 60 * 1000;
 
       await db.collection("payment_orders").doc(orderId).set({
@@ -371,6 +396,8 @@ export function createPaymentService({
         planName: plan.name,
         tier: plan.tier,
         amountInr: Number(plan.priceInr),
+        payableAmountInr: payableCheck.payableAmountInr,
+        payableOffsetPaise: payableCheck.offsetPaise,
         durationDays: Number(plan.durationDays),
         fairUseDailyAiLimit: Number(plan.fairUseDailyAiLimit || 200),
         status: "PENDING",
@@ -393,6 +420,7 @@ export function createPaymentService({
           planName: plan.name,
           tier: plan.tier,
           amountInr: Number(plan.priceInr),
+          payableAmountInr: payableCheck.payableAmountInr,
           durationDays: Number(plan.durationDays),
           qrUrl: safeString(data.qr_url, 500),
           checkoutUrl: safeString(data.checkout_url, 500),
@@ -457,7 +485,7 @@ export function createPaymentService({
       }
 
       const verifyUrl =
-        `${FAMGATEWAY_BASE_URL}/api/verify-order.php?api_key=${encodeURIComponent(apiKey)}&order_id=${encodeURIComponent(orderId)}`;
+        `${FAMGATEWAY_BASE_URL}/api/verify-order.php?order_id=${encodeURIComponent(orderId)}`;
       const fgRes = await fetchFamGatewayJson(verifyUrl, {
         method: "GET",
         headers: { "X-Api-Key": apiKey }
@@ -479,7 +507,8 @@ export function createPaymentService({
       if (normalized === "PAID") {
         const result = await fulfillVerifiedOrder({
           orderId,
-          paidAmount: payloadData.amount ?? payloadData.payable_amount,
+          reportedAmount: payloadData.amount,
+          reportedPayableAmount: payloadData.payable_amount,
           utr: payloadData.utr,
           gatewayTxnId: payloadData.transaction_id,
           senderName: payloadData.sender_name,
@@ -559,7 +588,8 @@ export function createPaymentService({
 
       const result = await fulfillVerifiedOrder({
         orderId,
-        paidAmount: payload.amount ?? payload.payable_amount,
+        reportedAmount: payload.amount,
+        reportedPayableAmount: payload.payable_amount,
         utr: payload.utr,
         gatewayTxnId: payload.transaction_id,
         senderName: payload.sender_name,
