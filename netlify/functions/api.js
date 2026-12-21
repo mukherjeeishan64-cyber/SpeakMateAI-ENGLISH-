@@ -1,4 +1,4 @@
-import { createNetlifyHandler } from "./adapter.js";
+import { createNetlifyHandler } from "../lib/adapter.js";
 
 let handlersPromise = null;
 

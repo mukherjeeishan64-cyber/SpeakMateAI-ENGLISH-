@@ -16,6 +16,7 @@
   node_bundler = "esbuild"
   external_node_modules = ["firebase-admin"]
   included_files = [
+    "netlify/lib/adapter.js",
     "functions/core.js",
     "functions/service.js",
     "functions/handlers.js"

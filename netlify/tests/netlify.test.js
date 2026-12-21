@@ -10,7 +10,7 @@ import {
   normalizePath,
   readRawBody,
   validateNetlifyEnv
-} from "./adapter.js";
+} from "../lib/adapter.js";
 
 const TEST_API_KEY = "unit_test_netlify_secret_key_never_real";
 const ADMIN_EMAIL = "ishanmukherjee60@gmail.com";
