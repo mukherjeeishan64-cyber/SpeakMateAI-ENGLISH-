@@ -30,13 +30,50 @@ import javax.net.ssl.SSLException
  */
 object FamGatewayApiClient {
     const val DEFAULT_FUNCTIONS_BASE_URL = "https://speakmateai-english-yy0d.netlify.app"
+    private const val PROD_BACKEND_HOST = "speakmateai-english-yy0d.netlify.app"
     val FUNCTIONS_BASE_URL: String
-        get() = resolveBackendBaseUrl(BuildConfig.PAYMENT_BACKEND_URL)
+        get() = resolveBackendBaseUrl(BuildConfig.PAYMENT_BACKEND_URL, BuildConfig.APP_ENV)
     private const val PUBLIC_POLL_URL = "https://famgateway.in/api/checkout-status.php"
     private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
-    internal fun resolveBackendBaseUrl(configured: String?): String {
+    internal fun isStagingBuild(appEnv: String? = BuildConfig.APP_ENV): Boolean {
+        return appEnv.orEmpty().trim().equals("staging", ignoreCase = true)
+    }
+
+    internal fun isPaymentsEnabled(
+        flag: String? = BuildConfig.PAYMENTS_ENABLED,
+        appEnv: String? = BuildConfig.APP_ENV
+    ): Boolean {
+        val normalized = flag.orEmpty().trim().lowercase()
+        if (normalized == "false" || normalized == "0" || normalized == "off") return false
+        if (normalized == "true" || normalized == "1" || normalized == "on") return true
+        return !isStagingBuild(appEnv)
+    }
+
+    internal fun resolveBackendBaseUrl(
+        configured: String?,
+        appEnv: String? = BuildConfig.APP_ENV
+    ): String {
         val candidate = configured.orEmpty().trim().trimEnd('/')
+        val staging = isStagingBuild(appEnv)
+        if (staging) {
+            if (candidate.isEmpty() || candidate.contains('<') || candidate.contains('>')) {
+                throw IllegalStateException("Staging build requires an explicit staging PAYMENT_BACKEND_URL.")
+            }
+            val uri = try {
+                URI(candidate)
+            } catch (err: Exception) {
+                throw IllegalStateException("Staging PAYMENT_BACKEND_URL is malformed.", err)
+            }
+            val host = uri.host.orEmpty().trim().lowercase()
+            if (!uri.scheme.equals("https", ignoreCase = true) || host.isEmpty()) {
+                throw IllegalStateException("Staging PAYMENT_BACKEND_URL must be a valid HTTPS URL.")
+            }
+            if (host == PROD_BACKEND_HOST) {
+                throw IllegalStateException("Staging build cannot use the production backend host.")
+            }
+            return candidate
+        }
         if (candidate.isEmpty()) return DEFAULT_FUNCTIONS_BASE_URL
         return try {
             val uri = URI(candidate)
@@ -47,6 +84,12 @@ object FamGatewayApiClient {
             }
         } catch (_: Exception) {
             DEFAULT_FUNCTIONS_BASE_URL
+        }
+    }
+
+    private fun requirePaymentsEnabled() {
+        if (!isPaymentsEnabled()) {
+            throw IllegalStateException("Payments are currently disabled in this build.")
         }
     }
 
@@ -85,10 +128,10 @@ object FamGatewayApiClient {
                 "Payment backend returned an unexpected response. Please try again later."
             httpCode == 400 -> serverErr.ifBlank { "Invalid payment request. Please try again." }
             httpCode == 401 -> "Please sign in again to continue."
-            httpCode == 403 -> "Administrator permission is required for this action."
+            httpCode == 403 -> serverErr.ifBlank { "Access denied. Please check your subscription or account permissions." }
             httpCode == 404 -> "Payment service is temporarily unavailable. Please try again later."
             httpCode == 409 -> serverErr.ifBlank { "Payment conflict detected. Please contact support." }
-            httpCode == 429 -> "Too many requests. Please wait a moment and try again."
+            httpCode == 429 -> serverErr.ifBlank { "Too many requests. Please wait a moment and try again." }
             httpCode in 500..504 -> serverErr.ifBlank { "Payment gateway is temporarily unavailable. Please try again later." }
             serverErr.isNotBlank() -> serverErr
             else -> "Payment request failed (HTTP $httpCode)."
@@ -96,11 +139,51 @@ object FamGatewayApiClient {
         throw IllegalStateException(message)
     }
 
+    internal class AiProxyException(
+        val httpCode: Int,
+        override val message: String
+    ) : IllegalStateException(message)
+
+    internal fun parseAiProxyResponse(httpCode: Int, isSuccessful: Boolean, raw: String): JSONObject {
+        val json = try {
+            if (raw.isBlank()) null else JSONObject(raw)
+        } catch (_: Exception) {
+            null
+        }
+        if (isSuccessful && json != null && json.optBoolean("ok", false)) {
+            return json
+        }
+        val serverErr = json?.optString("error").orEmpty().trim()
+        val message = when {
+            isSuccessful && json == null ->
+                "AI service returned an invalid response. Please try again."
+            isSuccessful && !json!!.optBoolean("ok", false) && serverErr.isBlank() ->
+                "AI service returned an unexpected response. Please try again."
+            httpCode == 400 -> serverErr.ifBlank { "Invalid AI request. Please try again." }
+            httpCode == 401 -> serverErr.ifBlank { "Please sign in again to use SpeakMate AI." }
+            httpCode == 403 -> serverErr.ifBlank { "An active One-Day Trial or Premium plan is required to use SpeakMate AI features." }
+            httpCode == 404 -> "AI service is temporarily unavailable. Please try again later."
+            httpCode == 429 -> serverErr.ifBlank { "Daily AI fair-use limit reached. Your quota resets automatically at 00:00 UTC." }
+            httpCode in 500..504 -> serverErr.ifBlank { "AI service is temporarily unavailable. Please try again." }
+            serverErr.isNotBlank() -> serverErr
+            else -> "AI request failed (HTTP $httpCode)."
+        }
+        throw AiProxyException(httpCode, message)
+    }
+
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)
         .build()
+
+    private val aiHttpClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(55, TimeUnit.SECONDS)
+        .writeTimeout(15, TimeUnit.SECONDS)
+        .build()
+
+    internal fun aiReadTimeoutMillis(): Int = aiHttpClient.readTimeoutMillis
 
     data class CreatedOrderResponse(
         val orderId: String,
@@ -135,11 +218,35 @@ object FamGatewayApiClient {
         val utr: String = ""
     )
 
-    private suspend fun authToken(): String {
+    data class SubscriptionSyncResult(
+        val premiumActive: Boolean,
+        val subscriptionTier: String,
+        val planId: String,
+        val expiresAtMs: Long?,
+        val trialEligible: Boolean,
+        val trialUsed: Boolean,
+        val trialIneligibilityReason: String
+    )
+
+    private suspend fun authToken(forceRefresh: Boolean = false): String {
         val user = Firebase.auth.currentUser
             ?: throw IllegalStateException("Please sign in with Google first.")
-        val result = user.getIdToken(false).await()
+        val result = user.getIdToken(forceRefresh).await()
         return result.token ?: throw IllegalStateException("Unable to fetch session token.")
+    }
+
+    internal suspend fun <T> executeWithSingleAuthRetry(
+        tokenProvider: suspend (forceRefresh: Boolean) -> String,
+        block: suspend (token: String) -> T
+    ): T {
+        val firstToken = tokenProvider(false)
+        return try {
+            block(firstToken)
+        } catch (err: AiProxyException) {
+            if (err.httpCode != 401) throw err
+            val refreshedToken = tokenProvider(true)
+            block(refreshedToken)
+        }
     }
 
     private suspend fun executeAuthedRequest(request: Request): JSONObject =
@@ -175,6 +282,57 @@ object FamGatewayApiClient {
         return executeAuthedRequest(req)
     }
 
+    internal suspend fun postAuthedAiJson(endpoint: String, body: JSONObject): JSONObject =
+        withContext(Dispatchers.IO) {
+            executeWithSingleAuthRetry(tokenProvider = { force -> authToken(force) }) { token ->
+                val req = Request.Builder()
+                    .url("$FUNCTIONS_BASE_URL/$endpoint")
+                    .header("Authorization", "Bearer $token")
+                    .header("Content-Type", "application/json")
+                    .post(body.toString().toRequestBody(JSON_MEDIA_TYPE))
+                    .build()
+                try {
+                    aiHttpClient.newCall(req).execute().use { res ->
+                        val raw = res.body?.string().orEmpty()
+                        parseAiProxyResponse(res.code, res.isSuccessful, raw)
+                    }
+                } catch (err: AiProxyException) {
+                    throw err
+                } catch (err: UnknownHostException) {
+                    throw IllegalStateException("Unable to reach the AI server. Please check your internet connection.", err)
+                } catch (err: ConnectException) {
+                    throw IllegalStateException("Unable to reach the AI server. Please check your internet connection.", err)
+                } catch (err: SocketTimeoutException) {
+                    throw IllegalStateException("AI request timed out. Please try again.", err)
+                } catch (err: SSLException) {
+                    throw IllegalStateException("Secure connection to the AI server failed. Check your device date and time.", err)
+                } catch (err: IOException) {
+                    throw IllegalStateException("Network error while contacting the AI server. Please try again.", err)
+                }
+            }
+        }
+
+    internal suspend fun getAuthedAiJson(endpoint: String): JSONObject =
+        withContext(Dispatchers.IO) {
+            executeWithSingleAuthRetry(tokenProvider = { force -> authToken(force) }) { token ->
+                val req = Request.Builder()
+                    .url("$FUNCTIONS_BASE_URL/$endpoint")
+                    .header("Authorization", "Bearer $token")
+                    .get()
+                    .build()
+                try {
+                    aiHttpClient.newCall(req).execute().use { res ->
+                        val raw = res.body?.string().orEmpty()
+                        parseAiProxyResponse(res.code, res.isSuccessful, raw)
+                    }
+                } catch (err: AiProxyException) {
+                    throw err
+                } catch (err: IOException) {
+                    throw IllegalStateException("Unable to check AI usage right now. Please try again.", err)
+                }
+            }
+        }
+
     suspend fun checkBackendHealth(): Result<Boolean> = runCatching {
         withContext(Dispatchers.IO) {
             try {
@@ -194,6 +352,7 @@ object FamGatewayApiClient {
     }
 
     suspend fun createOrder(planId: String): Result<CreatedOrderResponse> = runCatching {
+        requirePaymentsEnabled()
         val json = postAuthedJson("createFamOrder", JSONObject().put("planId", planId))
         val o = json.getJSONObject("order")
         CreatedOrderResponse(
@@ -218,6 +377,7 @@ object FamGatewayApiClient {
      * Never grants Premium directly — only triggers authoritative verifyOrder().
      */
     suspend fun pollPublicStatus(orderId: String): Result<PublicPollResult> = runCatching {
+        requirePaymentsEnabled()
         withContext(Dispatchers.IO) {
             try {
                 val req = Request.Builder()
@@ -242,6 +402,7 @@ object FamGatewayApiClient {
      * Authoritative server-side verification against FamGateway + Firestore transaction.
      */
     suspend fun verifyOrder(orderId: String): Result<VerifyOrderResponse> = runCatching {
+        requirePaymentsEnabled()
         val json = postAuthedJson("verifyFamOrder", JSONObject().put("orderId", orderId))
         val expiresRaw = if (json.isNull("expiresAtMs")) null else json.optLong("expiresAtMs")
         VerifyOrderResponse(
@@ -254,9 +415,22 @@ object FamGatewayApiClient {
         )
     }
 
-    suspend fun syncMySubscription(): Result<Boolean> = runCatching {
+    suspend fun syncMySubscription(): Result<SubscriptionSyncResult> = runCatching {
         val json = getAuthedJson("checkMySubscription")
-        json.optBoolean("premiumActive", false)
+        val expiresRaw = if (json.has("expiresAtMs") && !json.isNull("expiresAtMs")) {
+            json.optLong("expiresAtMs")
+        } else {
+            null
+        }
+        SubscriptionSyncResult(
+            premiumActive = json.optBoolean("premiumActive", false),
+            subscriptionTier = json.optString("subscriptionTier", "NONE"),
+            planId = json.optString("planId", ""),
+            expiresAtMs = expiresRaw,
+            trialEligible = json.optBoolean("trialEligible", false),
+            trialUsed = json.optBoolean("trialUsed", false),
+            trialIneligibilityReason = json.optString("trialIneligibilityReason", "")
+        )
     }
 
     suspend fun adminSeedDefaultPlans(): Result<Int> = runCatching {
@@ -293,8 +467,7 @@ object FamGatewayApiClient {
             "adminManagePlan",
             JSONObject().put("action", "upsert").put("plan", planObj)
         )
-        Unit
-    }
+    }.map { }
 
     suspend fun adminTogglePlan(planId: String, active: Boolean): Result<Unit> = runCatching {
         postAuthedJson(
@@ -304,8 +477,7 @@ object FamGatewayApiClient {
                 .put("planId", planId)
                 .put("active", active)
         )
-        Unit
-    }
+    }.map { }
 
     suspend fun adminDeletePlan(planId: String): Result<Unit> = runCatching {
         postAuthedJson(
@@ -314,8 +486,7 @@ object FamGatewayApiClient {
                 .put("action", "delete")
                 .put("planId", planId)
         )
-        Unit
-    }
+    }.map { }
 
     suspend fun adminUpdateUserSubscription(
         targetUid: String,
@@ -329,8 +500,7 @@ object FamGatewayApiClient {
                 .put("tier", tier)
                 .put("durationDays", durationDays)
         )
-        Unit
-    }
+    }.map { }
 
     suspend fun adminMarkRefund(
         transactionId: String,
@@ -344,6 +514,44 @@ object FamGatewayApiClient {
                 .put("refundStatus", refundStatus)
                 .put("refundNote", refundNote)
         )
-        Unit
+    }.map { }
+
+    data class GamificationResult(
+        val xp: Long,
+        val streakDays: Long,
+        val lessonsCompletedCount: Long,
+        val speakingMinutes: Long,
+        val placementCompleted: Boolean,
+        val xpAwarded: Long,
+        val duplicate: Boolean
+    )
+
+    suspend fun recordGamificationActivity(
+        eventType: String,
+        entityId: String
+    ): Result<GamificationResult> = runCatching {
+        val json = postAuthedJson(
+            "gamification/record-activity",
+            JSONObject()
+                .put("eventType", eventType)
+                .put("entityId", entityId)
+        )
+        GamificationResult(
+            xp = json.optLong("xp", 0L),
+            streakDays = json.optLong("streakDays", 1L),
+            lessonsCompletedCount = json.optLong("lessonsCompletedCount", 0L),
+            speakingMinutes = json.optLong("speakingMinutes", 0L),
+            placementCompleted = json.optBoolean("placementCompleted", false),
+            xpAwarded = json.optLong("xpAwarded", 0L),
+            duplicate = json.optBoolean("duplicate", false)
+        )
     }
+
+    suspend fun syncLeaderboard(): Result<Unit> = runCatching {
+        postAuthedJson("gamification/sync-leaderboard", JSONObject())
+    }.map { }
+
+    suspend fun deleteMyAccount(): Result<Unit> = runCatching {
+        postAuthedJson("account/delete", JSONObject())
+    }.map { }
 }

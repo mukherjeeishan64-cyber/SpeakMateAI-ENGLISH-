@@ -35,6 +35,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Info
@@ -44,6 +45,7 @@ import androidx.compose.material.icons.filled.ReportProblem
 import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
@@ -108,26 +110,23 @@ fun SubscriptionPlansScreen(
     viewModel: SpeakMateViewModel,
     billingManager: BillingManager,
     adManager: AdManager,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isPaywallMode: Boolean = false,
+    onSignOut: (() -> Unit)? = null
 ) {
-    val context = LocalContext.current
-    val activity = remember(context) { context.findActivity() }
     val profileState by viewModel.profileState.collectAsStateWithLifecycle()
-    val appConfigState by viewModel.appConfigState.collectAsStateWithLifecycle()
     val plansState by viewModel.subscriptionPlansState.collectAsStateWithLifecycle()
     val mySubState by viewModel.mySubscriptionState.collectAsStateWithLifecycle()
     val myTxnsState by viewModel.myPaymentTransactionsState.collectAsStateWithLifecycle()
     val myOrdersState by viewModel.myPaymentOrdersState.collectAsStateWithLifecycle()
     val paymentFlowState by viewModel.paymentFlowState.collectAsStateWithLifecycle()
-    val prefs by viewModel.localPrefs.collectAsStateWithLifecycle()
+    val trialEligibility by viewModel.trialEligibilityState.collectAsStateWithLifecycle()
 
     val profile = (profileState as? UiState.Success<UserProfile?>)?.data ?: UserProfile()
-    val config = (appConfigState as? UiState.Success<AppConfig?>)?.data ?: AppConfig()
     val mySub = (mySubState as? UiState.Success)?.data
     val myTxns = (myTxnsState as? UiState.Success)?.data.orEmpty()
     val myOrders = (myOrdersState as? UiState.Success)?.data.orEmpty()
     val isEffectivePremium = viewModel.isEffectivePremiumActive(profile)
-    var adFeedback by remember { mutableStateOf<String?>(null) }
 
     val isPaymentInProgress = paymentFlowState is com.example.ui.viewmodel.PaymentFlowState.CreatingOrder ||
         paymentFlowState is com.example.ui.viewmodel.PaymentFlowState.AwaitingPayment ||
@@ -139,9 +138,16 @@ fun SubscriptionPlansScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            Text("SpeakMate AI Premium", style = MaterialTheme.typography.headlineMedium)
             Text(
-                "Instant prepaid UPI passes powered by FamGateway. Server-verified activation with automatic expiry — no hidden auto-debits.",
+                if (isPaywallMode) "Unlock SpeakMate AI" else "Plans & Billing",
+                style = MaterialTheme.typography.headlineMedium
+            )
+            Text(
+                if (isPaywallMode) {
+                    "An active One-Day Trial or Premium plan is required to access all lessons, speaking practice, and AI coaching. Instant prepaid UPI passes — no auto-debit."
+                } else {
+                    "Instant prepaid UPI passes powered by FamGateway. Server-verified activation with automatic expiry — no hidden auto-debits."
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -164,8 +170,6 @@ fun SubscriptionPlansScreen(
             SubscriptionStatusBannerCard(
                 profile = profile,
                 subscription = mySub,
-                config = config,
-                bonusCredits = prefs.rewardedBonusAiCredits,
                 onRefresh = { viewModel.refreshSubscriptionStatus() }
             )
         }
@@ -181,13 +185,26 @@ fun SubscriptionPlansScreen(
                 }
             }
             is UiState.Success -> {
-                val activePlans = ps.data.filter { it.active }
-                if (activePlans.isEmpty()) {
+                val allActive = ps.data.filter { it.active }
+                val hasTrialPlan = allActive.any { it.tier.equals("TRIAL_1DAY", ignoreCase = true) }
+                val visiblePlans = allActive.filter { plan ->
+                    if (plan.tier.equals("TRIAL_1DAY", ignoreCase = true)) {
+                        trialEligibility.loaded && trialEligibility.eligible && !isEffectivePremium
+                    } else {
+                        true
+                    }
+                }
+                if (hasTrialPlan && trialEligibility.loaded && !trialEligibility.eligible && !isEffectivePremium) {
                     item {
-                        PlansUnavailableCard("No active Premium subscription plans are currently published. Please check back soon.")
+                        TrialEligibilityNoteCard(reason = trialEligibility.ineligibilityReason)
+                    }
+                }
+                if (visiblePlans.isEmpty()) {
+                    item {
+                        PlansUnavailableCard("No active subscription plans are currently published. Please check back soon or contact ishanmukherjee60@gmail.com.")
                     }
                 } else {
-                    items(activePlans, key = { it.planId.ifBlank { it.id } }) { plan ->
+                    items(visiblePlans, key = { it.planId.ifBlank { it.id } }) { plan ->
                         val isCurrent = isEffectivePremium && (mySub?.planId ?: profile.activePlanId) == plan.planId.ifBlank { plan.id }
                         ActivePlanCard(
                             plan = plan,
@@ -200,17 +217,18 @@ fun SubscriptionPlansScreen(
             }
         }
 
-        // Free vs Premium comparison
+        // Included benefits across all paid plans
         item {
             ClayCard(Modifier.fillMaxWidth(), cornerRadius = 24.dp, shadowElevation = 9.dp) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Free Plan vs SpeakMate Premium", style = MaterialTheme.typography.titleMedium)
-                    PlanBenefitRow("Structured A1–C2 Curriculum (120 Lessons)", "Progressive unlock", "All unlocked immediately")
-                    PlanBenefitRow("Real-Time AI Speaking Tutor & Bengali Coach", "${config.freeDailyAiLimit} turns / day", "Unlimited (fair-use)")
-                    PlanBenefitRow("Grammar & Pronunciation Feedback", "Basic", "Advanced + detailed")
-                    PlanBenefitRow("60-Second Fluency X-Ray", "Included daily", "Unlimited + history")
-                    PlanBenefitRow("CEFR Progress & Priority AI", "Standard", "Full + Priority")
-                    PlanBenefitRow("Banner & Optional Rewarded Ads", "Light banners", "100% Ad-Free")
+                    Text("Included With Every Active Plan", style = MaterialTheme.typography.titleMedium)
+                    PlanIncludedRow("Structured A1–C2 Curriculum (120+ Lessons)")
+                    PlanIncludedRow("Real-Time AI Speaking Tutor & Bengali Coach")
+                    PlanIncludedRow("Live AI Voice Call & Animated Tutor")
+                    PlanIncludedRow("60-Second Fluency X-Ray & Pronunciation Tips")
+                    PlanIncludedRow("Grammar Master, Vocabulary Builder & Reading Lab")
+                    PlanIncludedRow("AI Lesson Generator, Assessments & Progress Tracking")
+                    PlanIncludedRow("100% Ad-Free Experience • No Auto-Debit")
                 }
             }
         }
@@ -229,41 +247,13 @@ fun SubscriptionPlansScreen(
             )
         }
 
-        // Optional Rewarded Ad for Free Users (never interrupts active voice)
-        if (!isEffectivePremium && config.adsEnabledForFree) {
+        if (isPaywallMode && onSignOut != null) {
             item {
-                ClayCard(Modifier.fillMaxWidth(), cornerRadius = 24.dp, shadowElevation = 9.dp) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Need Extra Free AI Turns Today?", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            "Watch an optional short video ad to unlock +3 bonus AI speaking turns immediately.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        ClayButton(
-                            text = "Watch Ad for +3 Bonus Turns",
-                            icon = Icons.Default.PlayCircle,
-                            containerColor = Teal500,
-                            onClick = {
-                                adManager.showRewardedAd(
-                                    activity = activity,
-                                    isVoiceOrAssessmentActive = false,
-                                    isPremium = profile.premiumActive,
-                                    onRewardEarned = {
-                                        adFeedback = null
-                                        viewModel.grantRewardedAiCredits()
-                                    },
-                                    onUnavailable = { msg -> adFeedback = msg }
-                                )
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("watch_rewarded_ad_button")
-                        )
-                        if (adFeedback != null) {
-                            Text(adFeedback.orEmpty(), style = MaterialTheme.typography.bodyMedium, color = Coral500)
-                        }
-                    }
+                OutlinedButton(
+                    onClick = onSignOut,
+                    modifier = Modifier.fillMaxWidth().testTag("paywall_sign_out_button")
+                ) {
+                    Text("Sign Out")
                 }
             }
         }
@@ -271,13 +261,10 @@ fun SubscriptionPlansScreen(
 }
 
 @Composable
-private fun PlanBenefitRow(feature: String, freeVal: String, proVal: String) {
-    Column {
-        Text(feature, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Free: $freeVal", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text("Premium: $proVal", style = MaterialTheme.typography.labelMedium, color = Teal500)
-        }
+private fun PlanIncludedRow(feature: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Teal500, modifier = Modifier.size(16.dp))
+        Text(feature, style = MaterialTheme.typography.bodyMedium)
     }
 }
 
@@ -389,7 +376,7 @@ fun ProfileSettingsScreen(
                             modifier = Modifier.weight(1f)
                         )
                         ClayButton(
-                            text = if (profile.premiumActive) "Manage Pro" else "Upgrade Plan",
+                            text = if (viewModel.isEffectivePremiumActive(profile)) "Manage Plan" else "View Plans",
                             containerColor = Gold500,
                             contentColor = Sapphire950,
                             height = 46.dp,

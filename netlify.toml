@@ -19,6 +19,8 @@
     "netlify/lib/adapter.js",
     "functions/core.js",
     "functions/service.js",
+    "functions/aiService.js",
+    "functions/gamificationService.js",
     "functions/handlers.js"
   ]
 
@@ -76,9 +78,37 @@
   status = 200
   force = true
 
+[[redirects]]
+  from = "/ai/*"
+  to = "/.netlify/functions/api/ai/:splat"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/gamification/*"
+  to = "/.netlify/functions/api/gamification/:splat"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/account/*"
+  to = "/.netlify/functions/api/account/:splat"
+  status = 200
+  force = true
+
 [[headers]]
   for = "/*"
   [headers.values]
     X-Content-Type-Options = "nosniff"
     Referrer-Policy = "strict-origin-when-cross-origin"
     Strict-Transport-Security = "max-age=31536000; includeSubDomains"
+
+[context.deploy-preview.environment]
+  APP_ENV = "staging"
+  PAYMENTS_ENABLED = "false"
+  ALLOW_LOCALHOST_CORS = "false"
+
+[context.branch-deploy.environment]
+  APP_ENV = "staging"
+  PAYMENTS_ENABLED = "false"
+  ALLOW_LOCALHOST_CORS = "false"

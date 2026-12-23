@@ -3,6 +3,7 @@ package com.example.ui.viewmodel
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.ai.AiChatMessage
 import com.example.ai.AiVoiceSynthesisResult
 import com.example.ai.FluencyXRayEvaluation
 import com.example.ai.GeneratedLessonPayload
@@ -44,8 +45,6 @@ import com.example.data.remote.FamGatewayApiClient
 import com.example.data.remote.SpeakMateRepository
 import com.example.voice.VoiceEngine
 import com.example.voice.containsBengaliScript
-import com.google.firebase.ai.type.Content
-import com.google.firebase.ai.type.content
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -119,6 +118,13 @@ sealed interface PaymentFlowState {
         val orderId: String = ""
     ) : PaymentFlowState
 }
+
+data class TrialEligibilityState(
+    val loaded: Boolean = false,
+    val eligible: Boolean = false,
+    val trialUsed: Boolean = false,
+    val ineligibilityReason: String = ""
+)
 
 class SpeakMateViewModel(
     private val repository: SpeakMateRepository,
@@ -259,6 +265,9 @@ class SpeakMateViewModel(
     private val _paymentFlowState = MutableStateFlow<PaymentFlowState>(PaymentFlowState.Idle)
     val paymentFlowState: StateFlow<PaymentFlowState> = _paymentFlowState.asStateFlow()
 
+    private val _trialEligibilityState = MutableStateFlow(TrialEligibilityState())
+    val trialEligibilityState: StateFlow<TrialEligibilityState> = _trialEligibilityState.asStateFlow()
+
     private val _adminSubscriptionsState = MutableStateFlow<List<UserSubscription>>(emptyList())
     val adminSubscriptionsState: StateFlow<List<UserSubscription>> = _adminSubscriptionsState.asStateFlow()
 
@@ -290,21 +299,21 @@ class SpeakMateViewModel(
         .map { it.aiVoiceReplyEnabled }
         .stateIn(viewModelScope, SharingStarted.Eagerly, true)
 
-    private val tutorHistory = mutableListOf<Content>()
+    private val tutorHistory = mutableListOf<AiChatMessage>()
     private var activeTutorSessionId: String = ""
     private var aiVoiceJob: Job? = null
 
     // Live AI Voice Call State (SpeakX-style continuous call)
     private val _voiceCallState = MutableStateFlow(VoiceCallState())
     val voiceCallState: StateFlow<VoiceCallState> = _voiceCallState.asStateFlow()
-    private val voiceCallHistory = mutableListOf<Content>()
+    private val voiceCallHistory = mutableListOf<AiChatMessage>()
     private var voiceCallTimerJob: Job? = null
     private var voiceCallTurnJob: Job? = null
 
     // BetterSpeak-style Animated 3D AI Tutor State
     private val _animatedTutorState = MutableStateFlow(AnimatedTutorUiState())
     val animatedTutorState: StateFlow<AnimatedTutorUiState> = _animatedTutorState.asStateFlow()
-    private val animatedTutorHistory = mutableListOf<Content>()
+    private val animatedTutorHistory = mutableListOf<AiChatMessage>()
     private var animatedTutorTurnJob: Job? = null
 
     // Fluency X-Ray State
@@ -337,12 +346,24 @@ class SpeakMateViewModel(
             repository.ensureUserProfileExists(initialDisplayName, initialPhotoUrl)
             // Throttle startup server subscription checks so rapid reopens don't spam the backend.
             if (repository.cache.shouldSyncSubscription(currentUserId)) {
-                FamGatewayApiClient.syncMySubscription().onSuccess {
+                FamGatewayApiClient.syncMySubscription().onSuccess { sync ->
                     repository.cache.markSubscriptionSynced(currentUserId)
+                    applySubscriptionSync(sync)
+                }.onFailure {
+                    _trialEligibilityState.value = TrialEligibilityState(
+                        loaded = true,
+                        eligible = false,
+                        trialUsed = false,
+                        ineligibilityReason = "sync_unavailable"
+                    )
                 }
             }
             // Only verify access role on launch; do NOT attach heavy admin listeners until Admin panel opens!
-            _accessRole.value = repository.checkUserAccessRole(currentUserId)
+            val role = repository.checkUserAccessRole(currentUserId)
+            _accessRole.value = role
+            if (role.isPrimaryAdmin) {
+                refreshPaidCatalogData(forceRefresh = false)
+            }
         }
         // Load public dashboard catalog & settings from TTL cache (zero reads when fresh)
         refreshCatalogData(forceRefresh = false)
@@ -368,10 +389,20 @@ class SpeakMateViewModel(
         viewModelScope.launch {
             launch { refreshAnnouncements(forceRefresh) }
             launch { refreshAppConfig(forceRefresh) }
-            launch { refreshCustomLessons(forceRefresh) }
-            launch { refreshCustomVocabulary(forceRefresh) }
-            launch { refreshCustomGrammar(forceRefresh) }
             launch { refreshSubscriptionPlans(forceRefresh) }
+            if (hasActiveSubscriptionAccess()) {
+                launch { refreshCustomLessons(forceRefresh) }
+                launch { refreshCustomVocabulary(forceRefresh) }
+                launch { refreshCustomGrammar(forceRefresh) }
+            }
+        }
+    }
+
+    private fun refreshPaidCatalogData(forceRefresh: Boolean = false, verifiedEntitled: Boolean = false) {
+        viewModelScope.launch {
+            launch { refreshCustomLessons(forceRefresh, verifiedEntitled) }
+            launch { refreshCustomVocabulary(forceRefresh, verifiedEntitled) }
+            launch { refreshCustomGrammar(forceRefresh, verifiedEntitled) }
         }
     }
 
@@ -399,9 +430,13 @@ class SpeakMateViewModel(
         }
     }
 
-    fun refreshCustomLessons(forceRefresh: Boolean = false) {
+    fun refreshCustomLessons(forceRefresh: Boolean = false, verifiedEntitled: Boolean = false) {
+        if (!verifiedEntitled && !hasActiveSubscriptionAccess()) return
         viewModelScope.launch {
-            repository.fetchCustomLessons(forceRefresh).onSuccess {
+            repository.fetchCustomLessons(
+                forceRefresh = forceRefresh,
+                includeDrafts = isPrimaryAdmin.value
+            ).onSuccess {
                 _customLessonsState.value = UiState.Success(it)
             }.onFailure { err ->
                 if (_customLessonsState.value !is UiState.Success) {
@@ -411,7 +446,8 @@ class SpeakMateViewModel(
         }
     }
 
-    fun refreshCustomVocabulary(forceRefresh: Boolean = false) {
+    fun refreshCustomVocabulary(forceRefresh: Boolean = false, verifiedEntitled: Boolean = false) {
+        if (!verifiedEntitled && !hasActiveSubscriptionAccess()) return
         viewModelScope.launch {
             repository.fetchCustomVocabulary(forceRefresh).onSuccess {
                 _customVocabState.value = UiState.Success(it)
@@ -423,7 +459,8 @@ class SpeakMateViewModel(
         }
     }
 
-    fun refreshCustomGrammar(forceRefresh: Boolean = false) {
+    fun refreshCustomGrammar(forceRefresh: Boolean = false, verifiedEntitled: Boolean = false) {
+        if (!verifiedEntitled && !hasActiveSubscriptionAccess()) return
         viewModelScope.launch {
             repository.fetchCustomGrammar(forceRefresh).onSuccess {
                 _customGrammarState.value = UiState.Success(it)
@@ -589,34 +626,32 @@ class SpeakMateViewModel(
         }
     }
 
+    private fun applySubscriptionSync(sync: FamGatewayApiClient.SubscriptionSyncResult) {
+        _trialEligibilityState.value = TrialEligibilityState(
+            loaded = true,
+            eligible = sync.trialEligible,
+            trialUsed = sync.trialUsed,
+            ineligibilityReason = sync.trialIneligibilityReason
+        )
+        if (sync.premiumActive) {
+            refreshPaidCatalogData(forceRefresh = false)
+        }
+    }
+
     fun isEffectivePremiumActive(profile: UserProfile? = (profileState.value as? UiState.Success)?.data): Boolean {
         val sub = (mySubscriptionState.value as? UiState.Success)?.data
         val activeFlag = sub?.active ?: (profile?.premiumActive == true)
+        val tier = sub?.tier?.takeIf { it.isNotBlank() } ?: profile?.subscriptionTier ?: "NONE"
         val expiresMs = sub?.expiresAt?.toDate()?.time ?: profile?.subscriptionExpiresAt?.toDate()?.time
-        return FirestoreCacheManager.isSubscriptionStillValid(activeFlag, expiresMs)
+        return FirestoreCacheManager.isSubscriptionStillValid(activeFlag, expiresMs, tier = tier)
     }
 
-    private fun canUseFreeAi(isLessonGen: Boolean): Boolean {
-        val profile = (profileState.value as? UiState.Success)?.data
-        if (isEffectivePremiumActive(profile)) return true
-        val config = effectiveAppConfig()
-        val prefs = localPrefs.value
-        val sameDay = prefs.dailyAiUsedDate == todayIso()
-        return if (isLessonGen) {
-            val used = if (sameDay) prefs.dailyLessonGenUsedCount else 0
-            used < config.freeDailyLessonGeneratorLimit
-        } else {
-            val used = if (sameDay) prefs.dailyAiUsedCount else 0
-            used < config.freeDailyAiLimit || prefs.rewardedBonusAiCredits > 0
-        }
+    fun hasActiveSubscriptionAccess(profile: UserProfile? = (profileState.value as? UiState.Success)?.data): Boolean {
+        return isPrimaryAdmin.value || isEffectivePremiumActive(profile)
     }
 
-    fun grantRewardedAiCredits() {
-        viewModelScope.launch {
-            prefsDataStore.grantRewardedBonusCredits(3)
-            _actionFeedback.value = "+3 bonus AI speaking turns unlocked!"
-        }
-    }
+    private fun requireSubscriptionMessage(): String =
+        "An active One-Day Trial or Premium plan is required to use SpeakMate AI. Visit Plans to unlock access."
 
     // --- Onboarding & Profile ---
     fun completeOnboardingProfile(
@@ -637,10 +672,12 @@ class SpeakMateViewModel(
                 "dailyGoalMinutes" to dailyMinutes.coerceIn(5, 180).toLong(),
                 "cefrLevel" to cefrLevel,
                 "photoUri" to photoUri.take(1000),
-                "placementCompleted" to placementCompleted,
                 "onboardingDone" to true
             )
             val res = repository.updateProfileFields(fields, knownCurrent = (profileState.value as? UiState.Success)?.data)
+            if (res.isSuccess && placementCompleted) {
+                repository.recordActivity("ONBOARDING_PLACEMENT", "onboarding")
+            }
             _actionFeedback.value = if (res.isSuccess) {
                 "Personalized $cefrLevel learning path ready!"
             } else {
@@ -682,14 +719,8 @@ class SpeakMateViewModel(
             val currentProfile = (profileState.value as? UiState.Success)?.data
             val res = repository.updateProfileFields(map, knownCurrent = currentProfile)
             if (res.isSuccess && leaderboardOptIn != null) {
-                if (leaderboardOptIn && currentProfile != null) {
-                    repository.syncLeaderboardEntry(
-                        currentUserId,
-                        currentProfile.username,
-                        currentProfile.cefrLevel,
-                        currentProfile.xp,
-                        currentProfile.streakDays
-                    )
+                if (leaderboardOptIn) {
+                    repository.syncLeaderboardEntry()
                 } else {
                     repository.removeLeaderboardEntry(currentUserId)
                 }
@@ -793,13 +824,18 @@ class SpeakMateViewModel(
                 when (v.status) {
                     "PAID" -> {
                         repository.cache.invalidateSubscriptionState(currentUserId)
+                        refreshSubscriptionStatus(force = true)
                         _paymentFlowState.value = PaymentFlowState.Success(
                             orderId = v.orderId,
-                            tier = v.tier.ifBlank { "PREMIUM" },
+                            tier = v.tier.ifBlank { "PREMIUM_MONTHLY" },
                             utr = v.utr,
                             expiresAtMs = v.expiresAtMs
                         )
-                        _actionFeedback.value = "Payment verified! SpeakMate AI Premium is now active."
+                        _actionFeedback.value = if (v.tier == "TRIAL_1DAY") {
+                            "Payment verified! Your One-Day Trial is now active."
+                        } else {
+                            "Payment verified! SpeakMate AI Premium is now active."
+                        }
                     }
                     "EXPIRED" -> {
                         _paymentFlowState.value = PaymentFlowState.Failed(
@@ -835,9 +871,23 @@ class SpeakMateViewModel(
                 return@launch
             }
             val res = FamGatewayApiClient.syncMySubscription()
-            if (res.isSuccess) {
+            res.onSuccess { sync ->
                 repository.cache.markSubscriptionSynced(currentUserId)
-                _actionFeedback.value = if (res.getOrNull() == true) "Premium subscription synced." else "Subscription status up to date."
+                applySubscriptionSync(sync)
+                _actionFeedback.value = if (sync.premiumActive) {
+                    "Subscription synced and active."
+                } else {
+                    "Subscription status up to date."
+                }
+            }.onFailure {
+                if (!_trialEligibilityState.value.loaded) {
+                    _trialEligibilityState.value = TrialEligibilityState(
+                        loaded = true,
+                        eligible = false,
+                        trialUsed = false,
+                        ineligibilityReason = "sync_unavailable"
+                    )
+                }
             }
         }
     }
@@ -941,6 +991,11 @@ class SpeakMateViewModel(
             voiceEngine.stopSpeaking()
         }
 
+        if (!hasActiveSubscriptionAccess()) {
+            _actionFeedback.value = requireSubscriptionMessage()
+            return
+        }
+
         val prefs = localPrefs.value
         val appCfg = (appConfigState.value as? UiState.Success)?.data
         val geminiVoiceAllowed = appCfg?.aiVoiceEnabled ?: true
@@ -998,10 +1053,8 @@ class SpeakMateViewModel(
     fun sendTutorMessage(userText: String) {
         val cleaned = userText.trim()
         if (cleaned.isBlank()) return
-        if (!canUseFreeAi(isLessonGen = false)) {
-            _tutorState.value = AiTaskState.Error(
-                "Daily free AI speaking limit reached. Upgrade to Premium or watch an optional rewarded video in Plans to unlock bonus turns."
-            )
+        if (!hasActiveSubscriptionAccess()) {
+            _tutorState.value = AiTaskState.Error(requireSubscriptionMessage())
             return
         }
 
@@ -1033,8 +1086,8 @@ class SpeakMateViewModel(
                         _tutorState.value = AiTaskState.Streaming(partial)
                     }
                 )
-                tutorHistory.add(content("user") { text(cleaned) })
-                tutorHistory.add(content("model") { text(reply.conversationalReply) })
+                tutorHistory.add(AiChatMessage("user", cleaned))
+                tutorHistory.add(AiChatMessage("model", reply.conversationalReply))
 
                 val aiMsg = TutorMessage(
                     id = "a_${System.currentTimeMillis()}",
@@ -1050,7 +1103,7 @@ class SpeakMateViewModel(
                 }
 
                 prefsDataStore.recordAiUsage(todayIso(), isLessonGen = false)
-                repository.awardXpAndActivity(xpDelta = 15L, extraSpeakingMinutes = 1L)
+                repository.recordActivity("AI_TUTOR_TURN", aiMsg.id)
                 persistActiveTutorSession()
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Tutor timed out", e)
@@ -1094,6 +1147,13 @@ class SpeakMateViewModel(
     // --- Live AI Voice Call (SpeakX-style ultra-fast realistic call) ---
     fun startVoiceCall(scenarioOverride: String? = null) {
         if (_voiceCallState.value.isActive) return
+        if (!hasActiveSubscriptionAccess()) {
+            _voiceCallState.value = _voiceCallState.value.copy(
+                errorMessage = requireSubscriptionMessage()
+            )
+            _actionFeedback.value = requireSubscriptionMessage()
+            return
+        }
         voiceCallTurnJob?.cancel()
         voiceCallTimerJob?.cancel()
         aiVoiceJob?.cancel()
@@ -1112,7 +1172,7 @@ class SpeakMateViewModel(
             "Business English" -> "Hi, I'm ${persona.displayName}! What are you focusing on at work or college today?"
             else -> "Hi! I'm ${persona.displayName}, your speaking partner. How's your day going?"
         }
-        voiceCallHistory.add(content("model") { text(greeting) })
+        voiceCallHistory.add(AiChatMessage("model", greeting))
 
         _voiceCallState.value = VoiceCallState(
             isActive = true,
@@ -1318,12 +1378,12 @@ class SpeakMateViewModel(
         val call = _voiceCallState.value
         if (!call.isActive || cleaned.isBlank() || call.isProcessingTurn) return
 
-        if (!canUseFreeAi(isLessonGen = false)) {
+        if (!hasActiveSubscriptionAccess()) {
             voiceEngine.stopListening()
             _voiceCallState.value = call.copy(
                 isMuted = true,
-                statusLabel = "Daily free turns reached",
-                errorMessage = "Daily free AI speaking limit reached. Upgrade to Premium or unlock bonus turns in Plans."
+                statusLabel = "Subscription required",
+                errorMessage = requireSubscriptionMessage()
             )
             return
         }
@@ -1378,8 +1438,8 @@ class SpeakMateViewModel(
                 )
                 if (!_voiceCallState.value.isActive) return@launch
 
-                voiceCallHistory.add(content("user") { text(cleaned) })
-                voiceCallHistory.add(content("model") { text(turnResult.reply) })
+                voiceCallHistory.add(AiChatMessage("user", cleaned))
+                voiceCallHistory.add(AiChatMessage("model", turnResult.reply))
 
                 val nextEmotion = TutorEmotion.fromTag(turnResult.emotion)
                 _voiceCallState.value = _voiceCallState.value.copy(
@@ -1405,7 +1465,7 @@ class SpeakMateViewModel(
                 }
 
                 prefsDataStore.recordAiUsage(todayIso(), isLessonGen = false)
-                repository.awardXpAndActivity(xpDelta = 15L, extraSpeakingMinutes = 1L)
+                repository.recordActivity("AI_VOICE_CALL_TURN", "call_${System.currentTimeMillis()}")
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Voice call AI timed out", e)
                 if (_voiceCallState.value.isActive) {
@@ -1516,7 +1576,7 @@ class SpeakMateViewModel(
         val welcomeText = "Welcome"
         val promptText = "Would you like to learn in your native language, or English to English?"
 
-        animatedTutorHistory.add(content("model") { text("$welcomeText! $promptText") })
+        animatedTutorHistory.add(AiChatMessage("model", "$welcomeText! $promptText"))
 
         _animatedTutorState.value = AnimatedTutorUiState(
             isActive = true,
@@ -1693,9 +1753,9 @@ class SpeakMateViewModel(
         val state = _animatedTutorState.value
         if (!state.isActive || cleaned.isBlank() || state.isProcessing) return
 
-        if (!canUseFreeAi(isLessonGen = false)) {
+        if (!hasActiveSubscriptionAccess()) {
             _animatedTutorState.value = state.copy(
-                errorMessage = "Daily free AI speaking limit reached. Upgrade to Premium or unlock bonus turns in Plans."
+                errorMessage = requireSubscriptionMessage()
             )
             return
         }
@@ -1762,8 +1822,8 @@ class SpeakMateViewModel(
                 )
                 if (!_animatedTutorState.value.isActive) return@launch
 
-                animatedTutorHistory.add(content("user") { text(cleaned) })
-                animatedTutorHistory.add(content("model") { text(result.reply) })
+                animatedTutorHistory.add(AiChatMessage("user", cleaned))
+                animatedTutorHistory.add(AiChatMessage("model", result.reply))
 
                 val nextEmotion = TutorEmotion.fromTag(result.emotion)
                 val aiMsg = AnimatedTutorMessage(
@@ -1795,7 +1855,7 @@ class SpeakMateViewModel(
                 }
 
                 prefsDataStore.recordAiUsage(todayIso(), isLessonGen = false)
-                repository.awardXpAndActivity(xpDelta = 15L, extraSpeakingMinutes = 1L)
+                repository.recordActivity("AI_ANIMATED_TUTOR_TURN", aiMsg.id)
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Animated tutor timed out", e)
                 if (_animatedTutorState.value.isActive) {
@@ -1957,10 +2017,10 @@ class SpeakMateViewModel(
             )
             return
         }
-        if (!canUseFreeAi(isLessonGen = false)) {
+        if (!hasActiveSubscriptionAccess()) {
             _xRayState.value = _xRayState.value.copy(
                 isRunning = false,
-                evaluationState = AiTaskState.Error("Daily free AI limit reached. Unlock bonus turns or upgrade to Premium.")
+                evaluationState = AiTaskState.Error(requireSubscriptionMessage())
             )
             return
         }
@@ -2132,8 +2192,10 @@ class SpeakMateViewModel(
                 knownExisting = word
             )
             if (rememberedWell) {
-                repository.awardXpAndActivity(
-                    xpDelta = 10L,
+                val wordId = word.id.ifBlank { word.word.lowercase(Locale.US).replace(Regex("[^a-z0-9_\\-]"), "_") }
+                repository.recordActivity(
+                    "VOCAB_REVIEW",
+                    wordId.take(80).ifBlank { "word" },
                     knownProfile = (profileState.value as? UiState.Success)?.data
                 )
             }
@@ -2143,6 +2205,10 @@ class SpeakMateViewModel(
     fun lookupWordQuick(word: String, contextSentence: String) {
         val clean = word.trim().trim(',', '.', '!', '?', '"', '\'', ':', ';')
         if (clean.isBlank()) return
+        if (!hasActiveSubscriptionAccess()) {
+            _wordLookupState.value = AiTaskState.Error(requireSubscriptionMessage())
+            return
+        }
         val localHit = VocabularyCatalog.quickLookupDictionary[clean.lowercase(Locale.US)]
         if (localHit != null) {
             _wordLookupState.value = AiTaskState.Success(
@@ -2173,8 +2239,8 @@ class SpeakMateViewModel(
     // --- AI Lesson Generator ---
     fun generatePersonalizedLesson(cefrLevel: String, goal: String, topic: String, durationMinutes: Int) {
         if (topic.isBlank()) return
-        if (!canUseFreeAi(isLessonGen = true)) {
-            _lessonGenState.value = AiTaskState.Error("Daily free lesson generation limit reached. Upgrade to Premium for unlimited lessons.")
+        if (!hasActiveSubscriptionAccess()) {
+            _lessonGenState.value = AiTaskState.Error(requireSubscriptionMessage())
             return
         }
         _lessonGenState.value = AiTaskState.Loading
@@ -2238,8 +2304,8 @@ class SpeakMateViewModel(
         val cleaned = question.trim()
         if (cleaned.isBlank()) return
         val targetState = if (isGrammarAssistant) _grammarAiState else _teacherState
-        if (!canUseFreeAi(isLessonGen = false)) {
-            targetState.value = AiTaskState.Error("Daily free AI limit reached. Upgrade or watch a rewarded ad for bonus credits.")
+        if (!hasActiveSubscriptionAccess()) {
+            targetState.value = AiTaskState.Error(requireSubscriptionMessage())
             return
         }
         targetState.value = AiTaskState.Loading
@@ -2260,7 +2326,7 @@ class SpeakMateViewModel(
                 if (full.isNotBlank()) {
                     targetState.value = AiTaskState.Success(full)
                     prefsDataStore.recordAiUsage(todayIso(), isLessonGen = false)
-                    repository.awardXpAndActivity(10L)
+                    repository.recordActivity("AI_TEACHER_QA", "qa_${System.currentTimeMillis()}")
                     if (prefs.aiVoiceReplyEnabled && !voiceEngine.isListening.value) {
                         val uttId = if (isGrammarAssistant) "grammar_ans" else "teacher_ans"
                         speakWithAiVoice(full, uttId, forceSpeak = false)
@@ -2310,9 +2376,7 @@ class SpeakMateViewModel(
                 )
             )
             if (testType == "PLACEMENT") {
-                repository.updateProfileFields(
-                    mapOf("cefrLevel" to recLevel, "placementCompleted" to true)
-                )
+                repository.updateProfileFields(mapOf("cefrLevel" to recLevel))
             }
             _actionFeedback.value = "Assessment saved! Score: $score%"
         }
@@ -2410,10 +2474,11 @@ class SpeakMateViewModel(
         viewModelScope.launch {
             val res = repository.adminUpdateSubscriptionStatus(targetUid, tier)
             val label = when (tier) {
+                "TRIAL_1DAY" -> "One-Day Trial"
                 "PREMIUM_YEARLY" -> "Pro Yearly"
                 "PREMIUM_MONTHLY" -> "Pro Monthly"
                 "PREMIUM_WEEKLY" -> "Pro Weekly"
-                else -> "Free Plan"
+                else -> "No Active Plan"
             }
             handleAdminResult(res, "Subscription changed to $label!")
         }

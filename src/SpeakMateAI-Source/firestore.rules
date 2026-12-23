@@ -60,6 +60,17 @@ service cloud.firestore {
               get(/databases/$(database)/documents/users/$(userId)).data.role == 'USER');
     }
 
+    function hasActiveSubscription() {
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/subscriptions/$(request.auth.uid)) &&
+             get(/databases/$(database)/documents/subscriptions/$(request.auth.uid)).data.active == true &&
+             get(/databases/$(database)/documents/subscriptions/$(request.auth.uid)).data.tier in [
+               'TRIAL_1DAY', 'PREMIUM_WEEKLY', 'PREMIUM_MONTHLY', 'PREMIUM_YEARLY'
+             ] &&
+             get(/databases/$(database)/documents/subscriptions/$(request.auth.uid)).data.expiresAt is timestamp &&
+             get(/databases/$(database)/documents/subscriptions/$(request.auth.uid)).data.expiresAt > request.time;
+    }
+
     // Validation helpers
     function isValidUserProfile(data) {
       return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
@@ -77,7 +88,7 @@ service cloud.firestore {
              (!('placementCompleted' in data) || data.placementCompleted is bool) &&
              (!('leaderboardOptIn' in data) || data.leaderboardOptIn is bool) &&
              (!('premiumActive' in data) || data.premiumActive is bool) &&
-             (!('subscriptionTier' in data) || data.subscriptionTier in ['FREE', 'PREMIUM_WEEKLY', 'PREMIUM_MONTHLY', 'PREMIUM_YEARLY']) &&
+             (!('subscriptionTier' in data) || data.subscriptionTier in ['NONE', 'TRIAL_1DAY', 'PREMIUM_WEEKLY', 'PREMIUM_MONTHLY', 'PREMIUM_YEARLY']) &&
              (!('subscriptionExpiresAt' in data) || data.subscriptionExpiresAt == null || data.subscriptionExpiresAt is timestamp) &&
              (!('activePlanId' in data) || (data.activePlanId is string && data.activePlanId.size() <= 40)) &&
              (!('lastVerifiedOrderId' in data) || (data.lastVerifiedOrderId is string && data.lastVerifiedOrderId.size() <= 80)) &&
@@ -240,12 +251,7 @@ service cloud.firestore {
     }
 
     function isValidAppConfig(data) {
-      return data.freeDailyAiLimit is int && data.freeDailyAiLimit >= 1 && data.freeDailyAiLimit <= 100 &&
-             data.freeDailyLessonGeneratorLimit is int && data.freeDailyLessonGeneratorLimit >= 1 && data.freeDailyLessonGeneratorLimit <= 50 &&
-             data.adsEnabledForFree is bool &&
-             data.monthlyPriceDisplay is string && data.monthlyPriceDisplay.size() >= 1 && data.monthlyPriceDisplay.size() <= 40 &&
-             data.yearlyPriceDisplay is string && data.yearlyPriceDisplay.size() >= 1 && data.yearlyPriceDisplay.size() <= 40 &&
-             (!('maintenanceMode' in data) || data.maintenanceMode is bool) &&
+      return (!('maintenanceMode' in data) || data.maintenanceMode is bool) &&
              (!('maintenanceMessage' in data) || (data.maintenanceMessage is string && data.maintenanceMessage.size() <= 400)) &&
              (!('tutorEnabled' in data) || data.tutorEnabled is bool) &&
              (!('fluencyXRayEnabled' in data) || data.fluencyXRayEnabled is bool) &&
@@ -292,7 +298,7 @@ service cloud.firestore {
                          'createdAt', 'updatedAt'
                        ]) &&
                        (!('premiumActive' in incoming()) || incoming().premiumActive == false) &&
-                       (!('subscriptionTier' in incoming()) || incoming().subscriptionTier == 'FREE') &&
+                       (!('subscriptionTier' in incoming()) || incoming().subscriptionTier == 'NONE') &&
                        (!('role' in incoming()) || incoming().role == 'USER' || (incoming().role == 'ADMIN' && isPrimaryAdmin())) &&
                        isValidUserProfile(incoming());
 
@@ -301,7 +307,7 @@ service cloud.firestore {
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
                        incoming().get('premiumActive', false) == existing().get('premiumActive', false) &&
-                       incoming().get('subscriptionTier', 'FREE') == existing().get('subscriptionTier', 'FREE') &&
+                       incoming().get('subscriptionTier', 'NONE') == existing().get('subscriptionTier', 'NONE') &&
                        incoming().get('subscriptionExpiresAt', null) == existing().get('subscriptionExpiresAt', null) &&
                        incoming().get('activePlanId', '') == existing().get('activePlanId', '') &&
                        incoming().get('lastVerifiedOrderId', '') == existing().get('lastVerifiedOrderId', '') && (
@@ -469,8 +475,8 @@ service cloud.firestore {
     }
 
     match /custom_lessons/{lessonId} {
-      allow get: if isValidId(lessonId) && isSignedIn();
-      allow list: if isSignedIn();
+      allow get: if isValidId(lessonId) && (hasActiveSubscription() || isAdminOrStaff());
+      allow list: if hasActiveSubscription() || isAdminOrStaff();
       allow create: if isValidId(lessonId) && isAdminOrStaff() &&
                        incoming().keys().hasAll(['title', 'category', 'cefrLevel', 'introduction', 'explanation', 'examples', 'published', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly(['title', 'category', 'cefrLevel', 'introduction', 'explanation', 'examples', 'published', 'createdAt', 'updatedAt']) &&
@@ -483,8 +489,8 @@ service cloud.firestore {
     }
 
     match /custom_vocabulary/{wordId} {
-      allow get: if isValidId(wordId) && isSignedIn();
-      allow list: if isSignedIn();
+      allow get: if isValidId(wordId) && (hasActiveSubscription() || isAdminOrStaff());
+      allow list: if hasActiveSubscription() || isAdminOrStaff();
       allow create: if isValidId(wordId) && isAdminOrStaff() &&
                        incoming().keys().hasAll(['word', 'bengaliMeaning', 'englishDefinition', 'exampleSentence', 'category', 'cefrLevel', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly(['word', 'bengaliMeaning', 'englishDefinition', 'exampleSentence', 'category', 'cefrLevel', 'createdAt', 'updatedAt']) &&
@@ -497,8 +503,8 @@ service cloud.firestore {
     }
 
     match /custom_grammar/{topicId} {
-      allow get: if isValidId(topicId) && isSignedIn();
-      allow list: if isSignedIn();
+      allow get: if isValidId(topicId) && (hasActiveSubscription() || isAdminOrStaff());
+      allow list: if hasActiveSubscription() || isAdminOrStaff();
       allow create: if isValidId(topicId) && isAdminOrStaff() &&
                        incoming().keys().hasAll(['title', 'explanation', 'bengaliExplanation', 'examples', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly(['title', 'explanation', 'bengaliExplanation', 'examples', 'createdAt', 'updatedAt']) &&
@@ -531,10 +537,8 @@ service cloud.firestore {
       allow get: if isValidId(configId) && isSignedIn();
       allow list: if isAdminOrStaff();
       allow create, update: if isValidId(configId) && isPrimaryAdmin() &&
-                               incoming().keys().hasAll(['freeDailyAiLimit', 'freeDailyLessonGeneratorLimit', 'adsEnabledForFree', 'monthlyPriceDisplay', 'yearlyPriceDisplay', 'updatedAt']) &&
+                               incoming().keys().hasAll(['updatedAt']) &&
                                incoming().keys().hasOnly([
-                                 'freeDailyAiLimit', 'freeDailyLessonGeneratorLimit', 'adsEnabledForFree',
-                                 'monthlyPriceDisplay', 'yearlyPriceDisplay',
                                  'maintenanceMode', 'maintenanceMessage',
                                  'tutorEnabled', 'fluencyXRayEnabled', 'lessonGeneratorEnabled',
                                  'aiTeacherEnabled', 'aiVoiceEnabled', 'leaderboardEnabled',
@@ -615,6 +619,28 @@ service cloud.firestore {
     match /payment_security_events/{eventId} {
       allow read: if isAdminOrStaff();
       allow write: if false;
+    }
+
+    // Permanent one-time ₹1 trial claim records: owner or admin can read; strictly backend-written.
+    match /trial_claims/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdminOrStaff());
+      allow list: if isAdminOrStaff();
+      allow write: if false;
+    }
+
+    // Ephemeral concurrency lock for pending trial checkout orders: server-only.
+    match /pending_trial_locks/{userId} {
+      allow read, write: if false;
+    }
+
+    // Ephemeral concurrency lock for pending regular-plan checkout orders: server-only.
+    match /pending_plan_locks/{lockId} {
+      allow read, write: if false;
+    }
+
+    // Daily UTC AI fair-use quota counters: strictly server-only.
+    match /ai_daily_usage/{usageId} {
+      allow read, write: if false;
     }
   }
 }

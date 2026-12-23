@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -39,6 +40,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.PauseCircle
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -61,9 +63,11 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -365,6 +369,7 @@ private fun SpeakMateAuthenticatedApp(
         .collectAsStateWithLifecycle(initialValue = networkMonitor.isCurrentlyOnline())
 
     val profileState by viewModel.profileState.collectAsStateWithLifecycle()
+    val mySubState by viewModel.mySubscriptionState.collectAsStateWithLifecycle()
     val progressState by viewModel.lessonProgressState.collectAsStateWithLifecycle()
     val announcementsState by viewModel.announcementsState.collectAsStateWithLifecycle()
     val appConfigState by viewModel.appConfigState.collectAsStateWithLifecycle()
@@ -425,6 +430,9 @@ private fun SpeakMateAuthenticatedApp(
                 }
             }
 
+            val hasActiveAccess = viewModel.hasActiveSubscriptionAccess(profile)
+            val waitingForSubscription = mySubState is UiState.Loading && !isAdmin && !hasActiveAccess
+
             if (profile?.accountSuspended == true && !isAdmin) {
                 AccessGateScreen(
                     icon = Icons.Default.Block,
@@ -447,6 +455,23 @@ private fun SpeakMateAuthenticatedApp(
                         signOut(credentialManager = credentialManager, scope = scope)
                     }
                 )
+            } else if (waitingForSubscription) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+            } else if (!hasActiveAccess && !isAdmin) {
+                LaunchedEffect(Unit) {
+                    adManager.initializeIfNeeded(isPremium = true, adsEnabled = false)
+                }
+                SpeakMatePaywallShell(
+                    viewModel = viewModel,
+                    billingManager = billingManager,
+                    adManager = adManager,
+                    snackbarHostState = snackbarHostState,
+                    onSignOut = {
+                        signOut(credentialManager = credentialManager, scope = scope)
+                    }
+                )
             } else if (profile != null && !profile.onboardingDone) {
                 ProfileSetupAndPlacementScreen(
                     initialUsername = profile.username.ifBlank { fallbackUsername },
@@ -464,10 +489,10 @@ private fun SpeakMateAuthenticatedApp(
                     }
                 )
             } else {
-                LaunchedEffect(profile?.premiumActive, profile?.subscriptionExpiresAt, appCfg?.adsEnabledForFree) {
+                LaunchedEffect(profile?.premiumActive, profile?.subscriptionExpiresAt) {
                     adManager.initializeIfNeeded(
-                        isPremium = viewModel.isEffectivePremiumActive(profile),
-                        adsEnabled = appCfg?.adsEnabledForFree ?: true
+                        isPremium = true,
+                        adsEnabled = false
                     )
                 }
                 val navController = rememberNavController()
@@ -711,22 +736,28 @@ private fun SpeakMateAuthenticatedApp(
                                     modifier = Modifier.fillMaxSize()
                                 ) {
                                     composable<Route.Dashboard> {
-                                        val lessons = (progressState as? UiState.Success)?.data.orEmpty()
-                                        val announcements = (announcementsState as? UiState.Success)?.data.orEmpty()
-                                        val config = (appConfigState as? UiState.Success<AppConfig?>)?.data
-                                        DashboardScreen(
-                                            profile = profile,
-                                            lessonProgress = lessons,
-                                            announcements = announcements,
-                                            appConfig = config,
-                                            isOnline = isOnline,
-                                            isAdmin = isAdmin,
-                                            isPrimaryAdmin = isPrimaryAdmin,
-                                            onNavigate = { route -> navController.navigate(route) }
-                                        )
+                                        if (!hasActiveAccess) {
+                                            SubscriptionPlansScreen(viewModel = viewModel, billingManager = billingManager, adManager = adManager, isPaywallMode = true)
+                                        } else {
+                                            val lessons = (progressState as? UiState.Success)?.data.orEmpty()
+                                            val announcements = (announcementsState as? UiState.Success)?.data.orEmpty()
+                                            val config = (appConfigState as? UiState.Success<AppConfig?>)?.data
+                                            DashboardScreen(
+                                                profile = profile,
+                                                lessonProgress = lessons,
+                                                announcements = announcements,
+                                                appConfig = config,
+                                                isOnline = isOnline,
+                                                isAdmin = isAdmin,
+                                                isPrimaryAdmin = isPrimaryAdmin,
+                                                onNavigate = { route -> navController.navigate(route) }
+                                            )
+                                        }
                                     }
                                     composable<Route.Tutor> {
-                                        if (appCfg?.tutorEnabled == false && !isAdmin) {
+                                        if (!hasActiveAccess) {
+                                            SubscriptionPlansScreen(viewModel = viewModel, billingManager = billingManager, adManager = adManager, isPaywallMode = true)
+                                        } else if (appCfg?.tutorEnabled == false && !isAdmin) {
                                             AdminPausedModuleView(
                                                 moduleName = "AI Speaking Tutor",
                                                 onBack = { navController.navigateUp() }
@@ -740,7 +771,9 @@ private fun SpeakMateAuthenticatedApp(
                                         }
                                     }
                                     composable<Route.AiVoiceCall> {
-                                        if (appCfg?.tutorEnabled == false && !isAdmin) {
+                                        if (!hasActiveAccess) {
+                                            SubscriptionPlansScreen(viewModel = viewModel, billingManager = billingManager, adManager = adManager, isPaywallMode = true)
+                                        } else if (appCfg?.tutorEnabled == false && !isAdmin) {
                                             AdminPausedModuleView(
                                                 moduleName = "Live AI Voice Call",
                                                 onBack = { navController.navigateUp() }
@@ -753,7 +786,9 @@ private fun SpeakMateAuthenticatedApp(
                                         }
                                     }
                                     composable<Route.AnimatedTutor> {
-                                        if (appCfg?.tutorEnabled == false && !isAdmin) {
+                                        if (!hasActiveAccess) {
+                                            SubscriptionPlansScreen(viewModel = viewModel, billingManager = billingManager, adManager = adManager, isPaywallMode = true)
+                                        } else if (appCfg?.tutorEnabled == false && !isAdmin) {
                                             AdminPausedModuleView(
                                                 moduleName = "Animated AI Tutor",
                                                 onBack = { navController.navigateUp() }
@@ -766,7 +801,9 @@ private fun SpeakMateAuthenticatedApp(
                                         }
                                     }
                                     composable<Route.FluencyXRay> {
-                                        if (appCfg?.fluencyXRayEnabled == false && !isAdmin) {
+                                        if (!hasActiveAccess) {
+                                            SubscriptionPlansScreen(viewModel = viewModel, billingManager = billingManager, adManager = adManager, isPaywallMode = true)
+                                        } else if (appCfg?.fluencyXRayEnabled == false && !isAdmin) {
                                             AdminPausedModuleView(
                                                 moduleName = "60-Second Fluency X-Ray",
                                                 onBack = { navController.navigateUp() }
@@ -776,7 +813,9 @@ private fun SpeakMateAuthenticatedApp(
                                         }
                                     }
                                     composable<Route.Course> {
-                                        if (appCfg?.courseEnabled == false && !isAdmin) {
+                                        if (!hasActiveAccess) {
+                                            SubscriptionPlansScreen(viewModel = viewModel, billingManager = billingManager, adManager = adManager, isPaywallMode = true)
+                                        } else if (appCfg?.courseEnabled == false && !isAdmin) {
                                             AdminPausedModuleView(
                                                 moduleName = "120+ English Course",
                                                 onBack = { navController.navigateUp() }
@@ -791,7 +830,9 @@ private fun SpeakMateAuthenticatedApp(
                                         }
                                     }
                                     composable<Route.LessonDetail> { entry ->
-                                        if (appCfg?.courseEnabled == false && !isAdmin) {
+                                        if (!hasActiveAccess) {
+                                            SubscriptionPlansScreen(viewModel = viewModel, billingManager = billingManager, adManager = adManager, isPaywallMode = true)
+                                        } else if (appCfg?.courseEnabled == false && !isAdmin) {
                                             AdminPausedModuleView(
                                                 moduleName = "120+ English Course",
                                                 onBack = { navController.navigateUp() }
@@ -806,7 +847,9 @@ private fun SpeakMateAuthenticatedApp(
                                         }
                                     }
                                     composable<Route.GrammarMaster> {
-                                        if (appCfg?.grammarEnabled == false && !isAdmin) {
+                                        if (!hasActiveAccess) {
+                                            SubscriptionPlansScreen(viewModel = viewModel, billingManager = billingManager, adManager = adManager, isPaywallMode = true)
+                                        } else if (appCfg?.grammarEnabled == false && !isAdmin) {
                                             AdminPausedModuleView(
                                                 moduleName = "Grammar Master",
                                                 onBack = { navController.navigateUp() }
@@ -816,7 +859,9 @@ private fun SpeakMateAuthenticatedApp(
                                         }
                                     }
                                     composable<Route.VocabularyBuilder> {
-                                        if (appCfg?.vocabularyEnabled == false && !isAdmin) {
+                                        if (!hasActiveAccess) {
+                                            SubscriptionPlansScreen(viewModel = viewModel, billingManager = billingManager, adManager = adManager, isPaywallMode = true)
+                                        } else if (appCfg?.vocabularyEnabled == false && !isAdmin) {
                                             AdminPausedModuleView(
                                                 moduleName = "Vocabulary Builder",
                                                 onBack = { navController.navigateUp() }
@@ -826,7 +871,9 @@ private fun SpeakMateAuthenticatedApp(
                                         }
                                     }
                                     composable<Route.ReadingLab> {
-                                        if (appCfg?.readingLabEnabled == false && !isAdmin) {
+                                        if (!hasActiveAccess) {
+                                            SubscriptionPlansScreen(viewModel = viewModel, billingManager = billingManager, adManager = adManager, isPaywallMode = true)
+                                        } else if (appCfg?.readingLabEnabled == false && !isAdmin) {
                                             AdminPausedModuleView(
                                                 moduleName = "Reading Lab",
                                                 onBack = { navController.navigateUp() }
@@ -836,7 +883,9 @@ private fun SpeakMateAuthenticatedApp(
                                         }
                                     }
                                     composable<Route.AiLessonGenerator> {
-                                        if (appCfg?.lessonGeneratorEnabled == false && !isAdmin) {
+                                        if (!hasActiveAccess) {
+                                            SubscriptionPlansScreen(viewModel = viewModel, billingManager = billingManager, adManager = adManager, isPaywallMode = true)
+                                        } else if (appCfg?.lessonGeneratorEnabled == false && !isAdmin) {
                                             AdminPausedModuleView(
                                                 moduleName = "AI Lesson Generator",
                                                 onBack = { navController.navigateUp() }
@@ -846,7 +895,9 @@ private fun SpeakMateAuthenticatedApp(
                                         }
                                     }
                                     composable<Route.AiTeacher> {
-                                        if (appCfg?.aiTeacherEnabled == false && !isAdmin) {
+                                        if (!hasActiveAccess) {
+                                            SubscriptionPlansScreen(viewModel = viewModel, billingManager = billingManager, adManager = adManager, isPaywallMode = true)
+                                        } else if (appCfg?.aiTeacherEnabled == false && !isAdmin) {
                                             AdminPausedModuleView(
                                                 moduleName = "AI English Teacher",
                                                 onBack = { navController.navigateUp() }
@@ -856,7 +907,9 @@ private fun SpeakMateAuthenticatedApp(
                                         }
                                     }
                                     composable<Route.Assessments> {
-                                        if (appCfg?.assessmentsEnabled == false && !isAdmin) {
+                                        if (!hasActiveAccess) {
+                                            SubscriptionPlansScreen(viewModel = viewModel, billingManager = billingManager, adManager = adManager, isPaywallMode = true)
+                                        } else if (appCfg?.assessmentsEnabled == false && !isAdmin) {
                                             AdminPausedModuleView(
                                                 moduleName = "Assessments & Quizzes",
                                                 onBack = { navController.navigateUp() }
@@ -869,21 +922,18 @@ private fun SpeakMateAuthenticatedApp(
                                         }
                                     }
                                     composable<Route.ProgressGamification> {
-                                        ProgressGamificationScreen(viewModel = viewModel)
+                                        if (!hasActiveAccess) {
+                                            SubscriptionPlansScreen(viewModel = viewModel, billingManager = billingManager, adManager = adManager, isPaywallMode = true)
+                                        } else {
+                                            ProgressGamificationScreen(viewModel = viewModel)
+                                        }
                                     }
                                     composable<Route.SubscriptionPlans> {
-                                        if (appCfg?.subscriptionsEnabled == false && !isAdmin) {
-                                            AdminPausedModuleView(
-                                                moduleName = "Plans & Upgrades",
-                                                onBack = { navController.navigateUp() }
-                                            )
-                                        } else {
-                                            SubscriptionPlansScreen(
-                                                viewModel = viewModel,
-                                                billingManager = billingManager,
-                                                adManager = adManager
-                                            )
-                                        }
+                                        SubscriptionPlansScreen(
+                                            viewModel = viewModel,
+                                            billingManager = billingManager,
+                                            adManager = adManager
+                                        )
                                     }
                                     composable<Route.ProfileSettings> {
                                         ProfileSettingsScreen(
@@ -898,6 +948,118 @@ private fun SpeakMateAuthenticatedApp(
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpeakMatePaywallShell(
+    viewModel: SpeakMateViewModel,
+    billingManager: BillingManager,
+    adManager: AdManager,
+    snackbarHostState: SnackbarHostState,
+    onSignOut: () -> Unit
+) {
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Plans & Billing, 1 = Profile & Support
+    BackHandler(enabled = selectedTab != 0) {
+        selectedTab = 0
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useRail = maxWidth >= 720.dp
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
+            contentWindowInsets = WindowInsets.safeDrawing,
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            bottomBar = {
+                if (!useRail) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                            .claySurface(
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                cornerRadius = 28.dp,
+                                shadowElevation = 11.dp
+                            )
+                    ) {
+                        NavigationBar(
+                            containerColor = Color.Transparent,
+                            tonalElevation = 0.dp,
+                            windowInsets = WindowInsets(0, 0, 0, 0)
+                        ) {
+                            NavigationBarItem(
+                                selected = selectedTab == 0,
+                                onClick = { selectedTab = 0 },
+                                icon = { Icon(Icons.Default.WorkspacePremium, contentDescription = "Plans & Billing") },
+                                label = { Text("Plans & Billing") },
+                                modifier = Modifier.testTag("paywall_nav_plans")
+                            )
+                            NavigationBarItem(
+                                selected = selectedTab == 1,
+                                onClick = { selectedTab = 1 },
+                                icon = { Icon(Icons.Default.Person, contentDescription = "Profile & Support") },
+                                label = { Text("Profile & Support") },
+                                modifier = Modifier.testTag("paywall_nav_profile")
+                            )
+                        }
+                    }
+                }
+            }
+        ) { innerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                if (useRail) {
+                    Box(
+                        modifier = Modifier
+                            .padding(10.dp)
+                            .claySurface(
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                cornerRadius = 28.dp,
+                                shadowElevation = 10.dp
+                            )
+                    ) {
+                        NavigationRail(containerColor = Color.Transparent) {
+                            NavigationRailItem(
+                                selected = selectedTab == 0,
+                                onClick = { selectedTab = 0 },
+                                icon = { Icon(Icons.Default.WorkspacePremium, contentDescription = "Plans & Billing") },
+                                label = { Text("Plans") },
+                                modifier = Modifier.testTag("paywall_nav_plans")
+                            )
+                            NavigationRailItem(
+                                selected = selectedTab == 1,
+                                onClick = { selectedTab = 1 },
+                                icon = { Icon(Icons.Default.Person, contentDescription = "Profile & Support") },
+                                label = { Text("Profile") },
+                                modifier = Modifier.testTag("paywall_nav_profile")
+                            )
+                        }
+                    }
+                }
+
+                Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                    if (selectedTab == 0) {
+                        SubscriptionPlansScreen(
+                            viewModel = viewModel,
+                            billingManager = billingManager,
+                            adManager = adManager,
+                            isPaywallMode = true,
+                            onSignOut = onSignOut
+                        )
+                    } else {
+                        ProfileSettingsScreen(
+                            viewModel = viewModel,
+                            onOpenSubscription = { selectedTab = 0 },
+                            onOpenAdmin = { }
+                        )
                     }
                 }
             }

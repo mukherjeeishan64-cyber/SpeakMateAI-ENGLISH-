@@ -752,11 +752,5 @@ fun DashboardScreen(
                 }
             }
         }
-
-        AdMobBanner(
-            isPremium = activeProfile.premiumActive,
-            adsEnabled = appConfig?.adsEnabledForFree ?: true,
-            isVoiceOrAssessmentActive = false
-        )
     }
 }

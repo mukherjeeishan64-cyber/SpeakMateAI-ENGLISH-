@@ -62,13 +62,13 @@ class FirestoreOptimizationTest {
         var now = 2_000_000L
         val store = InMemoryStore()
         val writer = FirestoreCacheManager(store = store, clockMs = { now })
-        val config = AppConfig(freeDailyAiLimit = 25L, maintenanceMode = false, defaultCoachStyle = "IELTS")
+        val config = AppConfig(maintenanceMode = false, defaultCoachStyle = "IELTS", forceFastAiMode = true)
         writer.saveAppConfig(config)
 
         val reader = FirestoreCacheManager(store = store, clockMs = { now })
         val loaded = reader.loadFreshAppConfig()
         assertNotNull(loaded)
-        assertEquals(25L, loaded?.freeDailyAiLimit)
+        assertEquals(true, loaded?.forceFastAiMode)
         assertEquals("IELTS", loaded?.defaultCoachStyle)
 
         // Advance past 15-min TTL -> stale
@@ -165,6 +165,7 @@ class FirestoreOptimizationTest {
         assertFalse(FirestoreCacheManager.isSubscriptionStillValid(true, now - 1_000L, now))
         assertFalse(FirestoreCacheManager.isSubscriptionStillValid(false, now + 60_000L, now))
         assertFalse(FirestoreCacheManager.isSubscriptionStillValid(true, now, now))
+        assertFalse(FirestoreCacheManager.isSubscriptionStillValid(true, null, now))
     }
 
     @Test

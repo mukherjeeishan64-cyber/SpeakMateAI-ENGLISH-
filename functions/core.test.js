@@ -4,10 +4,13 @@ import crypto from "node:crypto";
 
 import {
   DAY_MS,
+  INACTIVE_TIER,
   MAX_PAYABLE_OFFSET_PAISE,
+  TRIAL_TIER,
   buildDefaultPlans,
   canChangePlanAvailability,
   computeStackedExpiry,
+  evaluateTrialEligibility,
   isSubscriptionCurrentlyActive,
   normalizeFamGatewayStatus,
   toPaise,
@@ -41,11 +44,11 @@ test("HMAC-SHA256 webhook verification rejects tampered body, wrong secret, miss
 test("Order amount validation matches paise-exact INR amounts and rejects tampering and malformed values", () => {
   assert.equal(validateOrderAmount(49, "49.00"), true);
   assert.equal(validateOrderAmount(99, 99), true);
-  assert.equal(validateOrderAmount(599, "599.0"), true);
+  assert.equal(validateOrderAmount(799, "799.0"), true);
   assert.equal(validateOrderAmount(99, "99.03"), false);
   assert.equal(validateOrderAmount(99, "98.99"), false);
   assert.equal(validateOrderAmount(99, "0"), false);
-  assert.equal(validateOrderAmount(599, "-599"), false);
+  assert.equal(validateOrderAmount(799, "-799"), false);
   assert.equal(validateOrderAmount(49, "abc"), false);
 
   // Strict parsing rejects scientific notation, >2 decimals, currency suffixes, booleans, empty strings
@@ -128,41 +131,86 @@ test("Renewal stacking extends active subscription without losing remaining days
   assert.equal(computeStackedExpiry(null, 365, now), now + 365 * DAY_MS);
 });
 
-test("Subscription active check respects expiration timestamp", () => {
+test("Subscription active check respects expiration timestamp and tier", () => {
   const now = 1_700_000_000_000;
-  assert.equal(isSubscriptionCurrentlyActive(true, now + 60_000, now), true);
+  assert.equal(isSubscriptionCurrentlyActive(true, now + 60_000, now, "PREMIUM_MONTHLY"), true);
+  assert.equal(isSubscriptionCurrentlyActive(true, now + 60_000, now, TRIAL_TIER), true);
+  assert.equal(isSubscriptionCurrentlyActive(true, now + 60_000, now, "FREE"), false);
+  assert.equal(isSubscriptionCurrentlyActive(true, now + 60_000, now, INACTIVE_TIER), false);
   assert.equal(isSubscriptionCurrentlyActive(true, now - 1, now), false);
   assert.equal(isSubscriptionCurrentlyActive(false, now + 60_000, now), false);
   assert.equal(isSubscriptionCurrentlyActive(true, null, now), false);
 });
 
-test("Mandatory rule: blocks deactivating or deleting the last active Premium plan", () => {
+test("Mandatory rule: blocks deactivating or deleting the last active regular Premium plan even if trial is active", () => {
   const plans = buildDefaultPlans();
-  // Deactivating one when 3 are active is allowed
+  // Deactivating one regular plan when 3 regular plans are active is allowed
   assert.equal(canChangePlanAvailability(plans, "weekly", false, false).allowed, true);
+  // Deactivating the trial plan is always allowed
+  assert.equal(canChangePlanAvailability(plans, "trial_1day", false, false).allowed, true);
 
-  // Only one active plan remaining
-  const singleActive = [
-    { ...plans[0], active: false },
-    { ...plans[1], active: true },
-    { ...plans[2], active: false }
-  ];
-  assert.equal(canChangePlanAvailability(singleActive, "monthly", false, false).allowed, false);
-  assert.equal(canChangePlanAvailability(singleActive, "monthly", false, true).allowed, false);
-  // Deleting an inactive plan is still allowed
-  assert.equal(canChangePlanAvailability(singleActive, "weekly", false, true).allowed, true);
+  // Only one regular active plan remaining (+ active trial does NOT count as regular)
+  const singleRegularActive = plans.map((p) => ({
+    ...p,
+    active: p.planId === "monthly" || p.planId === "trial_1day"
+  }));
+  assert.equal(canChangePlanAvailability(singleRegularActive, "monthly", false, false).allowed, false);
+  assert.equal(canChangePlanAvailability(singleRegularActive, "monthly", false, true).allowed, false);
+  // Deleting an inactive plan or trial plan is still allowed
+  assert.equal(canChangePlanAvailability(singleRegularActive, "weekly", false, true).allowed, true);
+  assert.equal(canChangePlanAvailability(singleRegularActive, "trial_1day", false, true).allowed, true);
 });
 
-test("Default plans match ₹49 Weekly, ₹99 Monthly, ₹599 Yearly", () => {
+test("Default plans match ₹1 Trial, ₹49 Weekly, ₹99 Monthly, ₹799 Yearly", () => {
   const plans = buildDefaultPlans();
-  assert.equal(plans.length, 3);
+  assert.equal(plans.length, 4);
   assert.deepEqual(
     plans.map((p) => [p.planId, p.priceInr, p.durationDays, p.tier]),
     [
+      ["trial_1day", 1, 1, "TRIAL_1DAY"],
       ["weekly", 49, 7, "PREMIUM_WEEKLY"],
       ["monthly", 99, 30, "PREMIUM_MONTHLY"],
-      ["yearly", 599, 365, "PREMIUM_YEARLY"]
+      ["yearly", 799, 365, "PREMIUM_YEARLY"]
     ]
+  );
+});
+
+test("evaluateTrialEligibility enforces new-account cutoff, single claim, and zero paid history", () => {
+  const cutoff = Date.parse("2026-12-22T06:00:00Z");
+  assert.deepEqual(
+    evaluateTrialEligibility({
+      authCreatedAtMs: cutoff + 1000,
+      cutoffMs: cutoff,
+      hasTrialClaim: false,
+      hasPriorPaidOrder: false,
+      hasPriorTransaction: false,
+      hasPriorSubscription: false
+    }),
+    { eligible: true, reason: null }
+  );
+  assert.equal(
+    evaluateTrialEligibility({ authCreatedAtMs: cutoff + 1000, cutoffMs: cutoff, hasTrialClaim: true }).reason,
+    "trial_already_used"
+  );
+  assert.equal(
+    evaluateTrialEligibility({ authCreatedAtMs: cutoff + 1000, cutoffMs: cutoff, hasPriorPaidOrder: true }).reason,
+    "existing_paid_history"
+  );
+  assert.equal(
+    evaluateTrialEligibility({ authCreatedAtMs: cutoff + 1000, cutoffMs: cutoff, hasPriorTransaction: true }).reason,
+    "existing_paid_history"
+  );
+  assert.equal(
+    evaluateTrialEligibility({ authCreatedAtMs: cutoff + 1000, cutoffMs: cutoff, hasPriorSubscription: true }).reason,
+    "existing_paid_history"
+  );
+  assert.equal(
+    evaluateTrialEligibility({ authCreatedAtMs: cutoff - 1000, cutoffMs: cutoff }).reason,
+    "not_new_account"
+  );
+  assert.equal(
+    evaluateTrialEligibility({ authCreatedAtMs: null, cutoffMs: cutoff }).reason,
+    "not_new_account"
   );
 });
 
@@ -186,5 +234,17 @@ test("Plan input validator enforces price, duration, and tier bounds", () => {
   });
   assert.equal(valid.priceInr, 99);
   assert.equal(valid.active, true);
+  const validTrial = validatePlanInput({
+    planId: "trial_1day",
+    name: "One-Day Trial",
+    tier: "TRIAL_1DAY",
+    priceInr: 1,
+    durationDays: 1,
+    benefits: ["Full access for 24 hours"]
+  });
+  assert.equal(validTrial.tier, "TRIAL_1DAY");
+  assert.equal(validTrial.durationDays, 1);
+  assert.throws(() => validatePlanInput({ planId: "bad_trial", name: "Trial", tier: "TRIAL_1DAY", priceInr: 1, durationDays: 3 }));
+  assert.throws(() => validatePlanInput({ planId: "none_plan", name: "None", tier: "NONE", priceInr: 1, durationDays: 1 }));
   assert.throws(() => validatePlanInput({ planId: "bad id!", name: "X", tier: "FREE", priceInr: 0, durationDays: 0 }));
 });

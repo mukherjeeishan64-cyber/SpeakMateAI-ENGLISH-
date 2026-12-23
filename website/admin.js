@@ -252,12 +252,42 @@ export function initAdminModule({ onDataUpdated, getSiteData, showToast }) {
     });
   }
 
+  const ALLOWED_IMAGE_MIME_BY_EXT = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp"
+  };
+
+  function validateRasterImageFile(file, maxBytes, label) {
+    if (!file) return `${label} file is required.`;
+    const lowerName = String(file.name || "").trim().toLowerCase();
+    if (/\.svgz?(\.|$)/.test(lowerName)) {
+      return `SVG files are not allowed for ${label}. Use PNG, JPEG, or WebP.`;
+    }
+    const match = lowerName.match(/\.(png|jpe?g|webp)$/);
+    if (!match) {
+      return `${label} must be a PNG, JPEG, or WebP image file.`;
+    }
+    const expectedMime = ALLOWED_IMAGE_MIME_BY_EXT[match[0]];
+    const actualMime = String(file.type || "").trim().toLowerCase();
+    if (actualMime !== expectedMime) {
+      return `${label} MIME type (${actualMime || "unknown"}) does not match extension ${match[0]}.`;
+    }
+    if (file.size <= 0 || file.size > maxBytes) {
+      return `${label} file must be between 1 byte and ${Math.round(maxBytes / (1024 * 1024))} MB.`;
+    }
+    return null;
+  }
+
   // Logo upload input
   document.getElementById("adm-logo-file")?.addEventListener("change", async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 5 * 1024 * 1024) {
-      showToast("Logo file must be under 5 MB.", "error");
+    const validationError = validateRasterImageFile(file, 5 * 1024 * 1024, "Logo");
+    if (validationError) {
+      e.target.value = "";
+      showToast(validationError, "error");
       return;
     }
     try {
@@ -314,8 +344,9 @@ export function initAdminModule({ onDataUpdated, getSiteData, showToast }) {
 
     try {
       if (file) {
-        if (file.size > 10 * 1024 * 1024) {
-          showToast("Screenshot must be under 10 MB.", "error");
+        const validationError = validateRasterImageFile(file, 10 * 1024 * 1024, "Screenshot");
+        if (validationError) {
+          showToast(validationError, "error");
           return;
         }
         showToast("Uploading screenshot...", "info");
@@ -609,7 +640,7 @@ function renderPayKpis() {
   const activeSubs = cachedSubs.filter((s) => s.active === true && toMillis(s.expiresAt) > nowMs).length;
   const paidRevenue = cachedTxns
     .filter((t) => String(t.status || "").toUpperCase() === "PAID" && String(t.refundStatus || "NONE") !== "REFUNDED")
-    .reduce((sum, t) => sum + (Number(t.amountInr) || 0), 0);
+    .reduce((sum, t) => sum + (Number(t.paidAmountInr) || Number(t.payableAmountInr) || Number(t.amountInr) || 0), 0);
   const paidOrders = cachedOrders.filter((o) => String(o.status || "").toUpperCase() === "PAID").length;
   const pendingOrders = cachedOrders.filter((o) => String(o.status || "").toUpperCase() === "PENDING").length;
 
@@ -642,11 +673,12 @@ function renderAdminPlansList(showToast) {
   if (!host) return;
   host.replaceChildren();
   if (!cachedPlans.length) {
-    host.appendChild(makeEmptyNotice("No subscription plans found yet. Click 'Seed Default Plans' to create Weekly (₹49), Monthly (₹99), and Yearly (₹599)."));
+    host.appendChild(makeEmptyNotice("No subscription plans found yet. Click 'Seed Default Plans' to create One-Day Trial (₹1), Weekly (₹49), Monthly (₹99), and Yearly (₹799)."));
     return;
   }
 
-  const activeCount = cachedPlans.filter((p) => p.active === true).length;
+  const REGULAR_TIERS = new Set(["PREMIUM_WEEKLY", "PREMIUM_MONTHLY", "PREMIUM_YEARLY"]);
+  const activeRegularCount = cachedPlans.filter((p) => p.active === true && REGULAR_TIERS.has(String(p.tier || "").toUpperCase())).length;
 
   cachedPlans.forEach((plan) => {
     const card = document.createElement("div");
@@ -671,7 +703,8 @@ function renderAdminPlansList(showToast) {
     const meta = document.createElement("div");
     meta.style.fontSize = "0.8rem";
     meta.style.color = "var(--text-muted)";
-    meta.textContent = `ID: ${plan.planId} • Tier: ${plan.tier} • ${plan.durationDays} days • Limit: ${plan.fairUseDailyAiLimit || 200}/day`;
+    const isTrial = String(plan.tier || "").toUpperCase() === "TRIAL_1DAY";
+    meta.textContent = `ID: ${plan.planId} • Tier: ${plan.tier}${isTrial ? " (one-time, new accounts only)" : ""} • ${plan.durationDays} days • Limit: ${plan.fairUseDailyAiLimit || 200}/day`;
     info.append(titleRow, meta);
 
     const actions = document.createElement("div");
@@ -688,14 +721,17 @@ function renderAdminPlansList(showToast) {
       document.getElementById("adm-plan-id")?.scrollIntoView({ behavior: "smooth", block: "center" });
     });
 
+    const isRegularPlan = REGULAR_TIERS.has(String(plan.tier || "").toUpperCase());
+    const isLastActiveRegular = isRegularPlan && plan.active === true && activeRegularCount <= 1;
+
     const toggleBtn = document.createElement("button");
     toggleBtn.type = "button";
     toggleBtn.className = "btn btn-secondary btn-sm";
     toggleBtn.textContent = plan.active ? "Deactivate" : "Activate";
     toggleBtn.addEventListener("click", async () => {
       const nextActive = !plan.active;
-      if (!nextActive && activeCount <= 1) {
-        const msg = "At least one Premium subscription plan must remain active. Activate another plan first.";
+      if (!nextActive && isLastActiveRegular) {
+        const msg = "At least one regular Premium plan (Weekly, Monthly, or Yearly) must remain active.";
         setPlansError(msg);
         showToast(msg, "error");
         return;
@@ -720,8 +756,8 @@ function renderAdminPlansList(showToast) {
     delBtn.className = "btn btn-danger btn-sm";
     delBtn.textContent = "Delete";
     delBtn.addEventListener("click", async () => {
-      if (plan.active && activeCount <= 1) {
-        const msg = "Cannot delete the last active Premium plan. Activate another plan first.";
+      if (isLastActiveRegular) {
+        const msg = "Cannot delete the last active regular Premium plan (Weekly, Monthly, or Yearly).";
         setPlansError(msg);
         showToast(msg, "error");
         return;
@@ -792,7 +828,11 @@ function renderPaySubpanels(showToast) {
         top.className = "admin-row";
         const left = document.createElement("div");
         const title = document.createElement("strong");
-        title.textContent = `${t.planName || t.planId} — ₹${t.amountInr}`;
+        const paidDisplay = Number(t.paidAmountInr) || Number(t.payableAmountInr) || Number(t.amountInr) || 0;
+        const planDisplay = Number(t.amountInr) || paidDisplay;
+        title.textContent = paidDisplay !== planDisplay
+          ? `${t.planName || t.planId} — ₹${paidDisplay.toFixed(2)} paid (plan ₹${planDisplay})`
+          : `${t.planName || t.planId} — ₹${paidDisplay}`;
         const sub = document.createElement("div");
         sub.style.fontSize = "0.78rem";
         sub.style.color = "var(--text-muted)";
@@ -878,7 +918,10 @@ function renderPaySubpanels(showToast) {
         top.className = "admin-row";
         const left = document.createElement("div");
         const title = document.createElement("strong");
-        title.textContent = `${o.orderId} — ₹${o.amountInr} (${o.planName || o.planId})`;
+        const ordPayable = Number(o.payableAmountInr) || Number(o.amountInr) || 0;
+        const ordPaid = Number(o.paidAmountInr) || 0;
+        const ordAmountLabel = ordPaid > 0 ? `₹${ordPaid.toFixed(2)} paid` : `₹${ordPayable}`;
+        title.textContent = `${o.orderId} — ${ordAmountLabel} (${o.planName || o.planId})`;
         const sub = document.createElement("div");
         sub.style.fontSize = "0.78rem";
         sub.style.color = "var(--text-muted)";

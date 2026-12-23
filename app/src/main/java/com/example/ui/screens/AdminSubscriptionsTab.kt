@@ -64,6 +64,7 @@ fun AdminSubscriptionsTab(
     orders: List<PaymentOrder>,
     transactions: List<PaymentTransaction>,
     users: List<UserProfile>,
+    isPrimaryAdmin: Boolean,
     viewModel: SpeakMateViewModel
 ) {
     var search by remember { mutableStateOf("") }
@@ -133,35 +134,51 @@ fun AdminSubscriptionsTab(
                         Column(Modifier.weight(1f)) {
                             Text("Premium Plans", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             Text(
-                                "Rule: At least ONE plan must always stay active.",
+                                "Rule: At least ONE regular Premium plan (Weekly/Monthly/Yearly) must always stay active.",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        ClayButton(
-                            text = "New",
-                            containerColor = Teal500,
-                            onClick = { showNewPlanDialog = true },
-                            modifier = Modifier.testTag("admin_add_plan_button")
+                        if (isPrimaryAdmin) {
+                            ClayButton(
+                                text = "New",
+                                containerColor = Teal500,
+                                onClick = { showNewPlanDialog = true },
+                                modifier = Modifier.testTag("admin_add_plan_button")
+                            )
+                        }
+                    }
+
+                    if (!isPrimaryAdmin) {
+                        Text(
+                            "Read-only Staff view: plan pricing, limits, and refunds can only be changed by the Primary Admin.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
 
+                    val activeRegularPlansCount = plans.count {
+                        it.active && it.tier in setOf("PREMIUM_WEEKLY", "PREMIUM_MONTHLY", "PREMIUM_YEARLY")
+                    }
                     if (plans.isEmpty()) {
                         Text(
-                            "No plans in Firestore yet. Seed the default Weekly (₹49), Monthly (₹99), and Yearly (₹599) plans.",
+                            "No plans in Firestore yet. Seed the default One-Day Trial (₹1), Weekly (₹49), Monthly (₹99), and Yearly (₹799) plans.",
                             style = MaterialTheme.typography.bodySmall
                         )
-                        OutlinedButton(
-                            onClick = { viewModel.adminSeedDefaultPlans() },
-                            modifier = Modifier.fillMaxWidth().testTag("admin_seed_plans_button")
-                        ) {
-                            Icon(Icons.Default.Add, contentDescription = null)
-                            Spacer(Modifier.width(6.dp))
-                            Text("Seed Default Plans")
+                        if (isPrimaryAdmin) {
+                            OutlinedButton(
+                                onClick = { viewModel.adminSeedDefaultPlans() },
+                                modifier = Modifier.fillMaxWidth().testTag("admin_seed_plans_button")
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Seed Default Plans")
+                            }
                         }
                     } else {
                         plans.forEach { plan ->
-                            val isLastActive = plan.active && activePlansCount <= 1
+                            val isRegularPlan = plan.tier in setOf("PREMIUM_WEEKLY", "PREMIUM_MONTHLY", "PREMIUM_YEARLY")
+                            val isLastActive = isRegularPlan && plan.active && activeRegularPlansCount <= 1
                             Column(
                                 Modifier
                                     .fillMaxWidth()
@@ -183,31 +200,33 @@ fun AdminSubscriptionsTab(
                                             color = if (plan.active) Emerald500 else Coral500
                                         )
                                     }
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Switch(
-                                            checked = plan.active,
-                                            onCheckedChange = { checked ->
-                                                if (!checked && isLastActive) {
-                                                    blockedReason = "Cannot deactivate the last active Premium plan. Activate another plan first."
-                                                } else {
-                                                    viewModel.adminTogglePlanActive(plan.planId.ifBlank { plan.id }, checked)
-                                                }
-                                            },
-                                            modifier = Modifier.testTag("admin_toggle_plan_${plan.planId.ifBlank { plan.id }}")
-                                        )
-                                        IconButton(onClick = { editingPlan = plan }) {
-                                            Icon(Icons.Default.Edit, contentDescription = "Edit plan")
-                                        }
-                                        IconButton(
-                                            onClick = {
-                                                if (isLastActive) {
-                                                    blockedReason = "Cannot delete the last active Premium plan. Activate another plan first."
-                                                } else {
-                                                    viewModel.adminDeletePlan(plan.planId.ifBlank { plan.id })
-                                                }
+                                    if (isPrimaryAdmin) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Switch(
+                                                checked = plan.active,
+                                                onCheckedChange = { checked ->
+                                                    if (!checked && isLastActive) {
+                                                        blockedReason = "Cannot deactivate the last active regular Premium plan. Keep at least one Weekly, Monthly, or Yearly plan active."
+                                                    } else {
+                                                        viewModel.adminTogglePlanActive(plan.planId.ifBlank { plan.id }, checked)
+                                                    }
+                                                },
+                                                modifier = Modifier.testTag("admin_toggle_plan_${plan.planId.ifBlank { plan.id }}")
+                                            )
+                                            IconButton(onClick = { editingPlan = plan }) {
+                                                Icon(Icons.Default.Edit, contentDescription = "Edit plan")
                                             }
-                                        ) {
-                                            Icon(Icons.Default.Delete, contentDescription = "Delete plan", tint = Coral500)
+                                            IconButton(
+                                                onClick = {
+                                                    if (isLastActive) {
+                                                        blockedReason = "Cannot delete the last active regular Premium plan. Keep at least one Weekly, Monthly, or Yearly plan active."
+                                                    } else {
+                                                        viewModel.adminDeletePlan(plan.planId.ifBlank { plan.id })
+                                                    }
+                                                }
+                                            ) {
+                                                Icon(Icons.Default.Delete, contentDescription = "Delete plan", tint = Coral500)
+                                            }
                                         }
                                     }
                                 }
@@ -338,9 +357,11 @@ fun AdminSubscriptionsTab(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
-                            TextButton(onClick = { refundTarget = txn }) {
-                                Text("Update Refund Status")
+                        if (isPrimaryAdmin) {
+                            Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+                                TextButton(onClick = { refundTarget = txn }) {
+                                    Text("Update Refund Status")
+                                }
                             }
                         }
                     }
@@ -360,7 +381,7 @@ fun AdminSubscriptionsTab(
         )
     }
 
-    if (showNewPlanDialog || editingPlan != null) {
+    if (isPrimaryAdmin && (showNewPlanDialog || editingPlan != null)) {
         PlanEditorDialog(
             initial = editingPlan,
             onDismiss = {
@@ -387,7 +408,7 @@ fun AdminSubscriptionsTab(
         )
     }
 
-    refundTarget?.let { txn ->
+    if (isPrimaryAdmin) refundTarget?.let { txn ->
         var selectedStatus by remember(txn.transactionId) { mutableStateOf(txn.refundStatus.ifBlank { "REFUND_REQUESTED" }) }
         var note by remember(txn.transactionId) { mutableStateOf(txn.refundNote) }
         AlertDialog(
@@ -481,8 +502,18 @@ private fun PlanEditorDialog(
                 }
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("PREMIUM_WEEKLY", "PREMIUM_MONTHLY", "PREMIUM_YEARLY").forEach { t ->
-                        ClayChip(t.removePrefix("PREMIUM_"), tier == t, { tier = t })
+                    listOf("TRIAL_1DAY", "PREMIUM_WEEKLY", "PREMIUM_MONTHLY", "PREMIUM_YEARLY").forEach { t ->
+                        val label = when (t) {
+                            "TRIAL_1DAY" -> "1-DAY TRIAL"
+                            else -> t.removePrefix("PREMIUM_")
+                        }
+                        ClayChip(label, tier == t, {
+                            tier = t
+                            if (t == "TRIAL_1DAY") {
+                                daysText = "1"
+                                if (priceText == "99" || priceText == "49" || priceText == "799") priceText = "1"
+                            }
+                        })
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

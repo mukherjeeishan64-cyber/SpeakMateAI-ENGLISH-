@@ -7,32 +7,75 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
     function isPrimaryAdmin() {
       return isSignedIn()
-        && request.auth.token.email_verified == true
-        && request.auth.token.email == 'ishanmukherjee60@gmail.com';
+        && request.auth.token.get('email_verified', false) == true
+        && request.auth.token.get('email', '') is string
+        && request.auth.token.get('email', '').lower() == 'ishanmukherjee60@gmail.com';
     }
 
-    function isAdmin() {
-      return isPrimaryAdmin()
-        || (
-          isSignedIn()
-          && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
-        );
+    function isStringList10(v, n, re) {
+      return v is list && n <= 10
+        && (n <= 0 || v[0].matches(re))
+        && (n <= 1 || v[1].matches(re))
+        && (n <= 2 || v[2].matches(re))
+        && (n <= 3 || v[3].matches(re))
+        && (n <= 4 || v[4].matches(re))
+        && (n <= 5 || v[5].matches(re))
+        && (n <= 6 || v[6].matches(re))
+        && (n <= 7 || v[7].matches(re))
+        && (n <= 8 || v[8].matches(re))
+        && (n <= 9 || v[9].matches(re));
     }
 
-    function isValidHttpsOrEmpty(value) {
-      return value is string
-        && (value == '' || value.matches('^https://.+'));
+    function isValidScreenshot(s) {
+      return s.keys().hasOnly(['id', 'type', 'title', 'caption', 'imageUrl'])
+        && s.id is string
+        && s.title is string
+        && s.imageUrl.matches('^(https://.+|assets/[a-zA-Z0-9._-]+)$')
+        && s.get('type', '') is string
+        && s.get('caption', '') is string;
     }
 
-    function isValidLogoUrl(value) {
-      return value is string
-        && (
-          value == ''
-          || value.matches('^https://.+')
-          || value.matches('^assets/[a-zA-Z0-9._-]+$')
-        );
+    function isValidFaq(f) {
+      return f.keys().hasOnly(['id', 'question', 'answer'])
+        && f.id is string
+        && f.question is string
+        && f.answer is string;
+    }
+
+    function isScreenshotList6(v, n) {
+      return v is list && n <= 6
+        && (n <= 0 || isValidScreenshot(v[0]))
+        && (n <= 1 || isValidScreenshot(v[1]))
+        && (n <= 2 || isValidScreenshot(v[2]))
+        && (n <= 3 || isValidScreenshot(v[3]))
+        && (n <= 4 || isValidScreenshot(v[4]))
+        && (n <= 5 || isValidScreenshot(v[5]));
+    }
+
+    function isFaqList8(v, n) {
+      return v is list && n <= 8
+        && (n <= 0 || isValidFaq(v[0]))
+        && (n <= 1 || isValidFaq(v[1]))
+        && (n <= 2 || isValidFaq(v[2]))
+        && (n <= 3 || isValidFaq(v[3]))
+        && (n <= 4 || isValidFaq(v[4]))
+        && (n <= 5 || isValidFaq(v[5]))
+        && (n <= 6 || isValidFaq(v[6]))
+        && (n <= 7 || isValidFaq(v[7]));
+    }
+
+    function isValidLegalMap(legal) {
+      return legal is map
+        && legal.keys().hasOnly(['privacyPolicy', 'termsConditions', 'refundPolicy'])
+        && legal.get('privacyPolicy', '') is string
+        && legal.get('termsConditions', '') is string
+        && legal.get('refundPolicy', '') is string;
     }
 
     function isValidWebsiteConfig(data) {
@@ -42,31 +85,33 @@ service cloud.firestore {
         && data.versionName.size() > 0 && data.versionName.size() <= 32
         && data.versionCode is int
         && data.versionCode >= 1 && data.versionCode <= 1000000
-        && isValidHttpsOrEmpty(data.apkDownloadUrl)
-        && isValidLogoUrl(data.logoUrl)
-        && data.supportEmail is string
+        && (data.apkDownloadUrl == '' || data.apkDownloadUrl.matches('^https://.+'))
+        && (data.logoUrl == '' || data.logoUrl.matches('^(https://.+|assets/[a-zA-Z0-9._-]+)$'))
         && data.supportEmail.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$')
-        && (!('whatsNew' in data) || (data.whatsNew is list && data.whatsNew.size() <= 30))
-        && (!('screenshots' in data) || (data.screenshots is list && data.screenshots.size() <= 30))
-        && (!('faqs' in data) || (data.faqs is list && data.faqs.size() <= 50))
-        && (!('legal' in data) || data.legal is map)
+        && (!('whatsNew' in data) || isStringList10(data.whatsNew, data.whatsNew.size(), '^(?s).{0,300}$'))
+        && (!('screenshots' in data) || isScreenshotList6(data.screenshots, data.screenshots.size()))
+        && (!('faqs' in data) || isFaqList8(data.faqs, data.faqs.size()))
+        && (!('legal' in data) || isValidLegalMap(data.legal))
         && data.updatedBy == request.auth.uid
         && data.updatedAt == request.time;
     }
 
     // Public read-only website configuration; verified admin write only.
-    match /website_config/{docId} {
-      allow read: if docId == 'main';
-      allow create, update: if docId == 'main'
-        && isAdmin()
+    match /website_config/main {
+      allow read: if true;
+      allow create, update: if isPrimaryAdmin()
         && isValidWebsiteConfig(request.resource.data);
       allow delete: if false;
     }
 
     // Admin directory: self or primary admin can read; only primary admin can manage.
     match /admins/{uid} {
-      allow get: if isSignedIn() && (request.auth.uid == uid || isPrimaryAdmin());
-      allow list, create, update, delete: if isPrimaryAdmin();
+      allow get: if isValidId(uid) && isSignedIn() && (request.auth.uid == uid || isPrimaryAdmin());
+      allow list: if isPrimaryAdmin();
+      allow create, update: if isPrimaryAdmin()
+        && isValidId(uid)
+        && (!('aiAccessAuthorized' in request.resource.data) || request.resource.data.aiAccessAuthorized is bool);
+      allow delete: if isPrimaryAdmin() && isValidId(uid);
     }
 
     // Default deny for all other paths in this standalone ruleset.

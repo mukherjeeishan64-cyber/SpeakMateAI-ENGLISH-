@@ -14,7 +14,7 @@
   },
   "scripts": {
     "start": "node server.js",
-    "test": "node --test core.test.js handlers.test.js",
+    "test": "node --test core.test.js aiService.test.js handlers.test.js",
     "deploy": "firebase deploy --only functions,firestore:rules"
   }
 }

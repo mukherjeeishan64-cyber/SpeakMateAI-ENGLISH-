@@ -1,9 +1,26 @@
 export const MAX_BODY_BYTES = 1024 * 1024; // 1 MB
+export const PROD_FIREBASE_PROJECT_ID = "gen-lang-client-0077075850";
+export const PROD_FIRESTORE_DATABASE_ID =
+  "ai-studio-android-speakmat-f373d787-6ab1-4bfe-bab9-29a3d6e0005a";
 
 const DEFAULT_ALLOWED_ORIGINS = [
   "https://gen-lang-client-0077075850.web.app",
   "https://gen-lang-client-0077075850.firebaseapp.com"
 ];
+
+export function isStagingContext(env = process.env) {
+  const appEnv = String(env?.APP_ENV || "").trim().toLowerCase();
+  const ctx = String(env?.CONTEXT || "").trim().toLowerCase();
+  return appEnv === "staging" || ctx === "deploy-preview" || ctx === "branch-deploy";
+}
+
+export function isPaymentsEnabled(env = process.env) {
+  const flag = String(env?.PAYMENTS_ENABLED || "").trim().toLowerCase();
+  if (flag === "false" || flag === "0" || flag === "off") {
+    return false;
+  }
+  return true;
+}
 
 /**
  * Normalizes a Netlify function request path to match SpeakMate AI backend routes.
@@ -76,27 +93,72 @@ function parseServiceAccount(raw) {
   return parsed;
 }
 
-/**
- * Validates required server-side environment variables without ever
- * returning or logging secret values.
- */
-export function validateNetlifyEnv(env = process.env) {
+function validateFirebaseEnv(env = process.env) {
   const missing = [];
   const invalid = [];
+  const staging = isStagingContext(env);
 
-  if (!String(env?.FAMGATEWAY_API_KEY || "").trim()) {
-    missing.push("FAMGATEWAY_API_KEY");
-  }
-
+  let parsedSa = null;
   const rawSa = String(env?.FIREBASE_SERVICE_ACCOUNT_JSON || "").trim();
   if (!rawSa) {
     missing.push("FIREBASE_SERVICE_ACCOUNT_JSON");
   } else {
     try {
-      parseServiceAccount(rawSa);
+      parsedSa = parseServiceAccount(rawSa);
     } catch {
       invalid.push("FIREBASE_SERVICE_ACCOUNT_JSON");
     }
+  }
+
+  if (staging) {
+    const dbId = String(env?.FIRESTORE_DATABASE_ID || "").trim();
+    if (!dbId) {
+      missing.push("FIRESTORE_DATABASE_ID");
+    } else if (dbId === PROD_FIRESTORE_DATABASE_ID) {
+      invalid.push("FIRESTORE_DATABASE_ID (production database disallowed in staging)");
+    }
+    if (parsedSa && String(parsedSa.project_id || "").trim() === PROD_FIREBASE_PROJECT_ID) {
+      invalid.push("FIREBASE_SERVICE_ACCOUNT_JSON (production project disallowed in staging)");
+    }
+  }
+
+  return {
+    ok: missing.length === 0 && invalid.length === 0,
+    missing,
+    invalid,
+    staging
+  };
+}
+
+export function validateAiEnv(env = process.env) {
+  const base = validateFirebaseEnv(env);
+  const missing = [...base.missing];
+  const invalid = [...base.invalid];
+
+  if (!String(env?.GEMINI_API_KEY || "").trim()) {
+    missing.push("GEMINI_API_KEY");
+  }
+
+  return {
+    ok: missing.length === 0 && invalid.length === 0,
+    missing,
+    invalid
+  };
+}
+
+/**
+ * Validates required server-side environment variables without ever
+ * returning or logging secret values.
+ */
+export function validateNetlifyEnv(env = process.env) {
+  const base = validateFirebaseEnv(env);
+  const missing = [...base.missing];
+  const invalid = [...base.invalid];
+
+  if (!isPaymentsEnabled(env)) {
+    invalid.push("PAYMENTS_ENABLED (disabled)");
+  } else if (!String(env?.FAMGATEWAY_API_KEY || "").trim()) {
+    missing.push("FAMGATEWAY_API_KEY");
   }
 
   const publicBase = String(env?.PUBLIC_BACKEND_BASE_URL || "").trim();
@@ -116,8 +178,32 @@ export function validateNetlifyEnv(env = process.env) {
   };
 }
 
+function isAiRoute(pathname) {
+  return String(pathname || "").startsWith("/ai/");
+}
+
+function isFirebaseOnlyRoute(pathname) {
+  const p = String(pathname || "");
+  return p.startsWith("/gamification/") || p.startsWith("/account/");
+}
+
+function isLocalhostCorsAllowed(env = process.env) {
+  const flag = String(env?.ALLOW_LOCALHOST_CORS || "").trim().toLowerCase();
+  if (flag === "false" || flag === "0" || flag === "off") {
+    return false;
+  }
+  if (flag === "true" || flag === "1" || flag === "on") {
+    return true;
+  }
+  const ctx = String(env?.CONTEXT || "").trim().toLowerCase();
+  if (ctx === "dev" || ctx === "deploy-preview" || ctx === "branch-deploy") {
+    return true;
+  }
+  return false;
+}
+
 function collectAllowedOrigins(env = process.env) {
-  const set = new Set(DEFAULT_ALLOWED_ORIGINS);
+  const set = new Set(isStagingContext(env) ? [] : DEFAULT_ALLOWED_ORIGINS);
   const siteUrl = String(env?.URL || "").trim().replace(/\/+$/, "");
   if (siteUrl.startsWith("https://")) set.add(siteUrl);
   const publicBase = String(env?.PUBLIC_BACKEND_BASE_URL || "").trim().replace(/\/+$/, "");
@@ -207,7 +293,7 @@ function corsHeadersFor(origin, env) {
     "access-control-allow-methods": "GET, POST, OPTIONS",
     "access-control-allow-headers": "Content-Type, Authorization"
   };
-  if (origin && (allowed.has(origin) || origin.startsWith("http://localhost:"))) {
+  if (origin && (allowed.has(origin) || (isLocalhostCorsAllowed(env) && origin.startsWith("http://localhost:")))) {
     headers["access-control-allow-origin"] = origin;
   }
   return headers;
@@ -226,7 +312,21 @@ function resolveRouteHandler(pathname, service) {
     "/api/payments/famgateway/create-order": service.handleCreateFamOrder,
     "/api/payments/famgateway/status": service.handleVerifyFamOrder,
     "/api/payments/famgateway/webhook": service.handleFamgatewayWebhook,
-    "/api/payments/famgateway/subscription": service.handleCheckMySubscription
+    "/api/payments/famgateway/subscription": service.handleCheckMySubscription,
+    // Authenticated Gemini AI proxy routes
+    "/ai/usage": service.handleGetAiUsage,
+    "/ai/tutor": service.handleAiTutor,
+    "/ai/voice-call": service.handleAiVoiceCall,
+    "/ai/animated-tutor": service.handleAiAnimatedTutor,
+    "/ai/fluency-xray": service.handleAiFluencyXRay,
+    "/ai/lesson-generator": service.handleAiLessonGenerator,
+    "/ai/teacher": service.handleAiTeacher,
+    "/ai/translate": service.handleAiTranslate,
+    "/ai/tts": service.handleAiTts,
+    // Server-authoritative gamification & privacy account deletion routes
+    "/gamification/record-activity": service.handleRecordGamificationActivity,
+    "/gamification/sync-leaderboard": service.handleSyncLeaderboard,
+    "/account/delete": service.handleDeleteMyAccount
   };
   return routes[pathname] || null;
 }
@@ -242,7 +342,19 @@ const KNOWN_ROUTES = new Set([
   "/api/payments/famgateway/create-order",
   "/api/payments/famgateway/status",
   "/api/payments/famgateway/webhook",
-  "/api/payments/famgateway/subscription"
+  "/api/payments/famgateway/subscription",
+  "/ai/usage",
+  "/ai/tutor",
+  "/ai/voice-call",
+  "/ai/animated-tutor",
+  "/ai/fluency-xray",
+  "/ai/lesson-generator",
+  "/ai/teacher",
+  "/ai/translate",
+  "/ai/tts",
+  "/gamification/record-activity",
+  "/gamification/sync-leaderboard",
+  "/account/delete"
 ]);
 
 /**
@@ -258,22 +370,33 @@ export function createNetlifyHandler({ getService, env = process.env, logger = c
     const query = buildQuery(event);
 
     if (pathname === "/health" && method === "GET") {
-      const envCheck = validateNetlifyEnv(env);
-      if (!envCheck.ok) {
+      const paymentCheck = validateNetlifyEnv(env);
+      const aiCheck = validateAiEnv(env);
+      const staging = isStagingContext(env);
+      if (!paymentCheck.ok || !aiCheck.ok) {
         logger.warn?.("Netlify health check reports incomplete configuration", {
-          missing: envCheck.missing,
-          invalid: envCheck.invalid
+          environment: staging ? "staging" : "production",
+          paymentsMissing: paymentCheck.missing,
+          paymentsInvalid: paymentCheck.invalid,
+          aiMissing: aiCheck.missing,
+          aiInvalid: aiCheck.invalid
         });
       }
-      return jsonResponse(
-        200,
-        {
-          ok: true,
-          platform: "netlify",
-          configured: envCheck.ok
-        },
-        corsHeadersFor(origin, env)
-      );
+      const healthBody = {
+        ok: true,
+        platform: "netlify",
+        environment: staging ? "staging" : "production",
+        configured: paymentCheck.ok,
+        paymentsConfigured: paymentCheck.ok,
+        aiConfigured: aiCheck.ok
+      };
+      if (staging) {
+        healthBody.stagingIsolated = validateFirebaseEnv(env).ok;
+      }
+      if (!isPaymentsEnabled(env)) {
+        healthBody.paymentsEnabled = false;
+      }
+      return jsonResponse(200, healthBody, corsHeadersFor(origin, env));
     }
 
     if (!KNOWN_ROUTES.has(pathname)) {
@@ -296,17 +419,51 @@ export function createNetlifyHandler({ getService, env = process.env, logger = c
       };
     }
 
-    const envCheck = validateNetlifyEnv(env);
-    if (!envCheck.ok) {
-      logger.error?.("Netlify backend environment is misconfigured", {
-        missing: envCheck.missing,
-        invalid: envCheck.invalid
-      });
+    const aiRequest = isAiRoute(pathname);
+    const firebaseOnlyRequest = isFirebaseOnlyRoute(pathname);
+    const paymentMutationRoute =
+      pathname === "/createFamOrder" ||
+      pathname === "/verifyFamOrder" ||
+      pathname === "/famgatewayWebhook" ||
+      pathname.startsWith("/api/payments/famgateway/");
+
+    if (paymentMutationRoute && !isPaymentsEnabled(env)) {
       return jsonResponse(
         503,
         {
           ok: false,
-          error: "Payment service is temporarily unavailable due to server configuration."
+          error: "Payments are disabled in this environment until sandbox credentials are configured."
+        },
+        corsHeadersFor(origin, env)
+      );
+    }
+
+    const envCheck = aiRequest
+      ? validateAiEnv(env)
+      : firebaseOnlyRequest
+        ? validateFirebaseEnv(env)
+        : validateNetlifyEnv(env);
+    if (!envCheck.ok) {
+      logger.error?.(
+        aiRequest
+          ? "Netlify AI proxy environment is misconfigured"
+          : firebaseOnlyRequest
+            ? "Netlify Firebase environment is misconfigured"
+            : "Netlify backend environment is misconfigured",
+        {
+          missing: envCheck.missing,
+          invalid: envCheck.invalid
+        }
+      );
+      return jsonResponse(
+        503,
+        {
+          ok: false,
+          error: aiRequest
+            ? "AI service is temporarily unavailable due to server configuration."
+            : firebaseOnlyRequest
+              ? "Account service is temporarily unavailable due to server configuration."
+              : "Payment service is temporarily unavailable due to server configuration."
         },
         corsHeadersFor(origin, env)
       );

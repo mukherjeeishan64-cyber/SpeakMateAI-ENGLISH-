@@ -405,6 +405,7 @@ fun AdminDashboardScreen(
                 orders = adminOrders,
                 transactions = adminTransactions,
                 users = users,
+                isPrimaryAdmin = isPrimaryAdmin,
                 viewModel = viewModel
             )
         }
@@ -669,9 +670,6 @@ private fun AdminOverviewTab(
                     AdminFeatureSwitchRow("Subscriptions & Upgrades", Icons.Default.WorkspacePremium, config.subscriptionsEnabled, enabled = isPrimaryAdmin) {
                         onSaveConfig(config.copy(subscriptionsEnabled = it))
                     }
-                    AdminFeatureSwitchRow("Free-Tier Ads", Icons.Default.Bolt, config.adsEnabledForFree, enabled = isPrimaryAdmin) {
-                        onSaveConfig(config.copy(adsEnabledForFree = it))
-                    }
                 }
             }
         }
@@ -798,10 +796,11 @@ private fun AdminUsersTab(
                 u.subscriptionTier.contains(query, ignoreCase = true) ||
                 u.role.contains(query, ignoreCase = true)
             val fMatch = when (filter) {
+                "TRIAL_1DAY" -> isPro && u.subscriptionTier == "TRIAL_1DAY"
                 "PRO_WEEKLY" -> isPro && u.subscriptionTier == "PREMIUM_WEEKLY"
                 "PRO_MONTHLY" -> isPro && u.subscriptionTier == "PREMIUM_MONTHLY"
                 "PRO_YEARLY" -> isPro && u.subscriptionTier == "PREMIUM_YEARLY"
-                "FREE" -> !isPro || u.subscriptionTier == "FREE"
+                "NONE" -> !isPro || u.subscriptionTier == "NONE" || u.subscriptionTier == "FREE"
                 "BANNED" -> u.accountSuspended
                 "STAFF" -> isTargetStaff
                 else -> true
@@ -810,6 +809,7 @@ private fun AdminUsersTab(
         }
     }
 
+    val trialCount = users.count { isEffectivelyPro(it) && it.subscriptionTier == "TRIAL_1DAY" }
     val proWeeklyCount = users.count { isEffectivelyPro(it) && it.subscriptionTier == "PREMIUM_WEEKLY" }
     val proMonthlyCount = users.count { isEffectivelyPro(it) && it.subscriptionTier == "PREMIUM_MONTHLY" }
     val proYearlyCount = users.count { isEffectivelyPro(it) && it.subscriptionTier == "PREMIUM_YEARLY" }
@@ -842,10 +842,11 @@ private fun AdminUsersTab(
             ) {
                 listOf(
                     "ALL" to "All (${users.size})",
+                    "TRIAL_1DAY" to "1-Day Trial ($trialCount)",
                     "PRO_WEEKLY" to "Pro Weekly ($proWeeklyCount)",
                     "PRO_MONTHLY" to "Pro Monthly ($proMonthlyCount)",
                     "PRO_YEARLY" to "Pro Yearly ($proYearlyCount)",
-                    "FREE" to "Free",
+                    "NONE" to "Inactive",
                     "BANNED" to "Banned ($bannedCount)",
                     "STAFF" to "Staff ($staffCount)"
                 ).forEach { (key, label) ->
@@ -976,12 +977,13 @@ private fun AdminUsersTab(
             val isTargetStaff = !isTargetPrimaryAdmin && (uid in staffUids || u.role.equals("STAFF", ignoreCase = true))
             val canModerateThisUser = isPrimaryAdmin || (!isTargetPrimaryAdmin && !isTargetStaff && uid != currentAdminUid)
             val isPro = isEffectivelyPro(u)
-            val activeTier = if (!isPro) "FREE" else u.subscriptionTier
+            val activeTier = if (!isPro) "NONE" else u.subscriptionTier
             val tierLabel = when (activeTier) {
+                "TRIAL_1DAY" -> "1-DAY TRIAL"
                 "PREMIUM_YEARLY" -> "PRO YEARLY"
                 "PREMIUM_MONTHLY" -> "PRO MONTHLY"
                 "PREMIUM_WEEKLY" -> "PRO WEEKLY"
-                else -> "FREE PLAN"
+                else -> "NO ACTIVE PLAN"
             }
             ClayCard(
                 modifier = Modifier.fillMaxWidth(),
@@ -1076,7 +1078,8 @@ private fun AdminUsersTab(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             listOf(
-                                "FREE" to "Free",
+                                "NONE" to "Revoke / None",
+                                "TRIAL_1DAY" to "1-Day Trial",
                                 "PREMIUM_WEEKLY" to "Pro Weekly",
                                 "PREMIUM_MONTHLY" to "Pro Monthly",
                                 "PREMIUM_YEARLY" to "Pro Yearly"
@@ -1084,7 +1087,7 @@ private fun AdminUsersTab(
                                 ClayChip(
                                     label = tName,
                                     selected = activeTier == tCode,
-                                    accentColor = if (tCode == "FREE") Sapphire800 else Gold500,
+                                    accentColor = if (tCode == "NONE") Sapphire800 else Gold500,
                                     icon = Icons.Default.WorkspacePremium,
                                     onClick = { onChangeSubscription(uid, tCode) },
                                     modifier = Modifier.testTag("sub_chip_${tCode.lowercase()}_${uid.take(8)}")
@@ -1164,7 +1167,7 @@ private fun AdminUsersTab(
             editingUser = null
         } else {
         var prem by remember(targetUid) { mutableStateOf(target.premiumActive) }
-        var tier by remember(targetUid) { mutableStateOf(if (target.premiumActive) target.subscriptionTier else "FREE") }
+        var tier by remember(targetUid) { mutableStateOf(if (target.premiumActive && target.subscriptionTier != "FREE") target.subscriptionTier else "NONE") }
         var cefr by remember(targetUid) { mutableStateOf(target.cefrLevel) }
         var xpInput by remember(targetUid) { mutableStateOf(target.xp.toString()) }
         var streakInput by remember(targetUid) { mutableStateOf(target.streakDays.toString()) }
@@ -1221,7 +1224,7 @@ private fun AdminUsersTab(
                         checked = prem,
                         onCheckedChange = {
                             prem = it
-                            tier = if (it && tier == "FREE") "PREMIUM_MONTHLY" else if (!it) "FREE" else tier
+                            tier = if (it && tier == "NONE") "PREMIUM_MONTHLY" else if (!it) "NONE" else tier
                         }
                     )
                 }
@@ -1229,7 +1232,8 @@ private fun AdminUsersTab(
                 Text("Subscription Status", style = MaterialTheme.typography.labelLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf(
-                        "FREE" to "Free Plan",
+                        "NONE" to "No Active Plan",
+                        "TRIAL_1DAY" to "1-Day Trial",
                         "PREMIUM_WEEKLY" to "Pro Weekly",
                         "PREMIUM_MONTHLY" to "Pro Monthly",
                         "PREMIUM_YEARLY" to "Pro Yearly"
@@ -1237,10 +1241,10 @@ private fun AdminUsersTab(
                         ClayChip(
                             label = tName,
                             selected = tier == tCode,
-                            accentColor = if (tCode == "FREE") Sapphire800 else Gold500,
+                            accentColor = if (tCode == "NONE") Sapphire800 else Gold500,
                             onClick = {
                                 tier = tCode
-                                prem = tCode != "FREE"
+                                prem = tCode != "NONE"
                             }
                         )
                     }
@@ -1798,10 +1802,6 @@ private fun AdminControlsTab(
     isPrimaryAdmin: Boolean,
     onSaveConfig: (AppConfig) -> Unit
 ) {
-    var aiLimit by remember(config.freeDailyAiLimit) { mutableStateOf(config.freeDailyAiLimit.toString()) }
-    var genLimit by remember(config.freeDailyLessonGeneratorLimit) { mutableStateOf(config.freeDailyLessonGeneratorLimit.toString()) }
-    var monthlyPrice by remember(config.monthlyPriceDisplay) { mutableStateOf(config.monthlyPriceDisplay) }
-    var yearlyPrice by remember(config.yearlyPriceDisplay) { mutableStateOf(config.yearlyPriceDisplay) }
     var maintenanceMode by remember(config.maintenanceMode) { mutableStateOf(config.maintenanceMode) }
     var maintenanceMsg by remember(config.maintenanceMessage) { mutableStateOf(config.maintenanceMessage) }
     var globalBanner by remember(config.globalBannerText) { mutableStateOf(config.globalBannerText) }
@@ -1819,17 +1819,11 @@ private fun AdminControlsTab(
     var voiceEnabled by remember(config.aiVoiceEnabled) { mutableStateOf(config.aiVoiceEnabled) }
     var leaderboardEnabled by remember(config.leaderboardEnabled) { mutableStateOf(config.leaderboardEnabled) }
     var subscriptionsEnabled by remember(config.subscriptionsEnabled) { mutableStateOf(config.subscriptionsEnabled) }
-    var adsEnabled by remember(config.adsEnabledForFree) { mutableStateOf(config.adsEnabledForFree) }
 
     var defaultCoachStyle by remember(config.defaultCoachStyle) { mutableStateOf(config.defaultCoachStyle) }
     var forceFastAiMode by remember(config.forceFastAiMode) { mutableStateOf(config.forceFastAiMode) }
 
     fun snapshotConfig(): AppConfig = AppConfig(
-        freeDailyAiLimit = (aiLimit.toLongOrNull() ?: config.freeDailyAiLimit).coerceIn(1L, 100L),
-        freeDailyLessonGeneratorLimit = (genLimit.toLongOrNull() ?: config.freeDailyLessonGeneratorLimit).coerceIn(1L, 50L),
-        adsEnabledForFree = adsEnabled,
-        monthlyPriceDisplay = monthlyPrice,
-        yearlyPriceDisplay = yearlyPrice,
         maintenanceMode = maintenanceMode,
         maintenanceMessage = maintenanceMsg,
         tutorEnabled = tutorEnabled,
@@ -1994,15 +1988,6 @@ private fun AdminControlsTab(
                                     onSaveConfig(snapshotConfig())
                                 }
                             )
-                            ClayChip(
-                                label = "Ad-Free Mode",
-                                selected = !adsEnabled,
-                                accentColor = Emerald500,
-                                onClick = {
-                                    adsEnabled = !adsEnabled
-                                    onSaveConfig(snapshotConfig())
-                                }
-                            )
                         }
                     }
                     Spacer(Modifier.height(4.dp))
@@ -2041,9 +2026,6 @@ private fun AdminControlsTab(
                     }
                     AdminFeatureSwitchRow("Subscriptions & Upgrades", Icons.Default.WorkspacePremium, subscriptionsEnabled, enabled = isPrimaryAdmin) {
                         subscriptionsEnabled = it; onSaveConfig(snapshotConfig())
-                    }
-                    AdminFeatureSwitchRow("Enable Ads for Free Users", Icons.Default.Bolt, adsEnabled, enabled = isPrimaryAdmin) {
-                        adsEnabled = it; onSaveConfig(snapshotConfig())
                     }
                 }
             }
@@ -2106,43 +2088,12 @@ private fun AdminControlsTab(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Quotas, Reminders & Pricing", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Sapphire950)
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedTextField(
-                            value = aiLimit,
-                            onValueChange = { if (isPrimaryAdmin) aiLimit = it },
-                            enabled = isPrimaryAdmin,
-                            label = { Text("Free AI Limit/Day") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                        OutlinedTextField(
-                            value = genLimit,
-                            onValueChange = { if (isPrimaryAdmin) genLimit = it },
-                            enabled = isPrimaryAdmin,
-                            label = { Text("Lesson Gen/Day") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedTextField(
-                            value = monthlyPrice,
-                            onValueChange = { if (isPrimaryAdmin) monthlyPrice = it },
-                            enabled = isPrimaryAdmin,
-                            label = { Text("Monthly Display") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                        OutlinedTextField(
-                            value = yearlyPrice,
-                            onValueChange = { if (isPrimaryAdmin) yearlyPrice = it },
-                            enabled = isPrimaryAdmin,
-                            label = { Text("Yearly Display") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
+                    Text("Reminders & Subscription Pricing", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Sapphire950)
+                    Text(
+                        "Free tier has been retired — all learning features require an active One-Day Trial or Premium plan. Manage authoritative INR plan prices (₹1 / ₹49 / ₹99 / ₹799) in the Subscriptions tab.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Sapphire800
+                    )
                     Text("Default Daily Reminder Hour", style = MaterialTheme.typography.labelLarge, color = Sapphire950)
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),

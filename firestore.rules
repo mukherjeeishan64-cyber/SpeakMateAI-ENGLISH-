@@ -33,10 +33,9 @@ service cloud.firestore {
 
     function isPrimaryAdmin() {
       return isSignedIn() &&
-             'email_verified' in request.auth.token &&
-             request.auth.token.email_verified == true &&
-             'email' in request.auth.token &&
-             request.auth.token.email == 'ishanmukherjee60@gmail.com';
+             request.auth.token.get('email_verified', false) == true &&
+             request.auth.token.get('email', '') is string &&
+             request.auth.token.get('email', '').lower() == 'ishanmukherjee60@gmail.com';
     }
 
     function isStaff() {
@@ -49,15 +48,162 @@ service cloud.firestore {
       return isPrimaryAdmin() || isStaff();
     }
 
-    function isProtectedStaffDoc(userId) {
-      return exists(/databases/$(database)/documents/admins/$(userId));
+    function isAuthorizedAiOrContentAdmin() {
+      return isPrimaryAdmin() ||
+             (isStaff() &&
+              get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.get('aiAccessAuthorized', false) == true);
     }
 
-    function isTargetRegularLearner(userId) {
-      return !isProtectedStaffDoc(userId) &&
-             (!exists(/databases/$(database)/documents/users/$(userId)) ||
-              !('role' in get(/databases/$(database)/documents/users/$(userId)).data) ||
-              get(/databases/$(database)/documents/users/$(userId)).data.role == 'USER');
+    function isSuspended() {
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('accountSuspended', false) == true;
+    }
+
+    function isSubDataActive(sub) {
+      return sub.get('active', false) == true &&
+             sub.get('tier', 'NONE') in [
+               'TRIAL_1DAY', 'PREMIUM_WEEKLY', 'PREMIUM_MONTHLY', 'PREMIUM_YEARLY'
+             ] &&
+             sub.expiresAt is timestamp &&
+             sub.expiresAt > request.time;
+    }
+
+    function hasActiveSubscription() {
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/subscriptions/$(request.auth.uid)) &&
+             isSubDataActive(get(/databases/$(database)/documents/subscriptions/$(request.auth.uid)).data);
+    }
+
+    function canLearn() {
+      return exists(/databases/$(database)/documents/subscriptions/$(request.auth.uid)) &&
+             isSubDataActive(get(/databases/$(database)/documents/subscriptions/$(request.auth.uid)).data) &&
+             (!exists(/databases/$(database)/documents/users/$(request.auth.uid)) ||
+              get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('accountSuspended', false) != true);
+    }
+
+    function isStringList10(v, n, re) {
+      return v is list && n <= 10 &&
+             (n <= 0 || v[0].matches(re)) &&
+             (n <= 1 || v[1].matches(re)) &&
+             (n <= 2 || v[2].matches(re)) &&
+             (n <= 3 || v[3].matches(re)) &&
+             (n <= 4 || v[4].matches(re)) &&
+             (n <= 5 || v[5].matches(re)) &&
+             (n <= 6 || v[6].matches(re)) &&
+             (n <= 7 || v[7].matches(re)) &&
+             (n <= 8 || v[8].matches(re)) &&
+             (n <= 9 || v[9].matches(re));
+    }
+
+    function isStringList15(v, n, re) {
+      return v is list && n <= 15 &&
+             (n <= 0 || v[0].matches(re)) &&
+             (n <= 1 || v[1].matches(re)) &&
+             (n <= 2 || v[2].matches(re)) &&
+             (n <= 3 || v[3].matches(re)) &&
+             (n <= 4 || v[4].matches(re)) &&
+             (n <= 5 || v[5].matches(re)) &&
+             (n <= 6 || v[6].matches(re)) &&
+             (n <= 7 || v[7].matches(re)) &&
+             (n <= 8 || v[8].matches(re)) &&
+             (n <= 9 || v[9].matches(re)) &&
+             (n <= 10 || v[10].matches(re)) &&
+             (n <= 11 || v[11].matches(re)) &&
+             (n <= 12 || v[12].matches(re)) &&
+             (n <= 13 || v[13].matches(re)) &&
+             (n <= 14 || v[14].matches(re));
+    }
+
+    function ok5_0(v, re) {
+      return v[0].matches(re) && v[1].matches(re) && v[2].matches(re) && v[3].matches(re) && v[4].matches(re);
+    }
+
+    function ok5_5(v, re) {
+      return v[5].matches(re) && v[6].matches(re) && v[7].matches(re) && v[8].matches(re) && v[9].matches(re);
+    }
+
+    function ok5_10(v, re) {
+      return v[10].matches(re) && v[11].matches(re) && v[12].matches(re) && v[13].matches(re) && v[14].matches(re);
+    }
+
+    function ok5_15(v, re) {
+      return v[15].matches(re) && v[16].matches(re) && v[17].matches(re) && v[18].matches(re) && v[19].matches(re);
+    }
+
+    function isStringList20(v, n, re) {
+      return v is list && n <= 20 &&
+             (n < 5 ? isStringList10(v, n, re) :
+               ok5_0(v, re) &&
+               (n < 10 ? (
+                 (n <= 5 || v[5].matches(re)) &&
+                 (n <= 6 || v[6].matches(re)) &&
+                 (n <= 7 || v[7].matches(re)) &&
+                 (n <= 8 || v[8].matches(re))
+               ) :
+                 ok5_5(v, re) &&
+                 (n < 15 ? (
+                   (n <= 10 || v[10].matches(re)) &&
+                   (n <= 11 || v[11].matches(re)) &&
+                   (n <= 12 || v[12].matches(re)) &&
+                   (n <= 13 || v[13].matches(re))
+                 ) :
+                   ok5_10(v, re) &&
+                   (n == 20 ? ok5_15(v, re) : (
+                     (n <= 15 || v[15].matches(re)) &&
+                     (n <= 16 || v[16].matches(re)) &&
+                     (n <= 17 || v[17].matches(re)) &&
+                     (n <= 18 || v[18].matches(re))
+                   ))
+                 )
+               )
+             );
+    }
+
+    function isValidScreenshot(s) {
+      return s.keys().hasOnly(['id', 'type', 'title', 'caption', 'imageUrl']) &&
+             s.id is string &&
+             s.title is string &&
+             s.imageUrl.matches('^(https://.+|assets/[a-zA-Z0-9._-]+)$') &&
+             s.get('type', '') is string &&
+             s.get('caption', '') is string;
+    }
+
+    function isValidFaq(f) {
+      return f.keys().hasOnly(['id', 'question', 'answer']) &&
+             f.id is string &&
+             f.question is string &&
+             f.answer is string;
+    }
+
+    function isScreenshotList6(v, n) {
+      return v is list && n <= 6 &&
+             (n <= 0 || isValidScreenshot(v[0])) &&
+             (n <= 1 || isValidScreenshot(v[1])) &&
+             (n <= 2 || isValidScreenshot(v[2])) &&
+             (n <= 3 || isValidScreenshot(v[3])) &&
+             (n <= 4 || isValidScreenshot(v[4])) &&
+             (n <= 5 || isValidScreenshot(v[5]));
+    }
+
+    function isFaqList8(v, n) {
+      return v is list && n <= 8 &&
+             (n <= 0 || isValidFaq(v[0])) &&
+             (n <= 1 || isValidFaq(v[1])) &&
+             (n <= 2 || isValidFaq(v[2])) &&
+             (n <= 3 || isValidFaq(v[3])) &&
+             (n <= 4 || isValidFaq(v[4])) &&
+             (n <= 5 || isValidFaq(v[5])) &&
+             (n <= 6 || isValidFaq(v[6])) &&
+             (n <= 7 || isValidFaq(v[7]));
+    }
+
+    function isValidLegalMap(legal) {
+      return legal is map &&
+             legal.keys().hasOnly(['privacyPolicy', 'termsConditions', 'refundPolicy']) &&
+             legal.get('privacyPolicy', '') is string &&
+             legal.get('termsConditions', '') is string &&
+             legal.get('refundPolicy', '') is string;
     }
 
     // Validation helpers
@@ -68,7 +214,7 @@ service cloud.firestore {
              isValidCefr(data.cefrLevel) &&
              data.xp is int && data.xp >= 0 && data.xp <= 10000000 &&
              data.streakDays is int && data.streakDays >= 0 && data.streakDays <= 36500 &&
-             (!('learningGoals' in data) || (data.learningGoals is list && data.learningGoals.size() <= 10 && (data.learningGoals.size() == 0 || data.learningGoals[0] is string))) &&
+             (!('learningGoals' in data) || isStringList10(data.learningGoals, data.learningGoals.size(), '^(?s).{0,80}$')) &&
              (!('dailyGoalMinutes' in data) || (data.dailyGoalMinutes is int && data.dailyGoalMinutes >= 5 && data.dailyGoalMinutes <= 180)) &&
              (!('photoUri' in data) || (data.photoUri is string && data.photoUri.size() <= 1000)) &&
              (!('lastActiveDate' in data) || (data.lastActiveDate is string && data.lastActiveDate.size() <= 20)) &&
@@ -77,7 +223,7 @@ service cloud.firestore {
              (!('placementCompleted' in data) || data.placementCompleted is bool) &&
              (!('leaderboardOptIn' in data) || data.leaderboardOptIn is bool) &&
              (!('premiumActive' in data) || data.premiumActive is bool) &&
-             (!('subscriptionTier' in data) || data.subscriptionTier in ['FREE', 'PREMIUM_WEEKLY', 'PREMIUM_MONTHLY', 'PREMIUM_YEARLY']) &&
+             (!('subscriptionTier' in data) || data.subscriptionTier in ['NONE', 'TRIAL_1DAY', 'PREMIUM_WEEKLY', 'PREMIUM_MONTHLY', 'PREMIUM_YEARLY']) &&
              (!('subscriptionExpiresAt' in data) || data.subscriptionExpiresAt == null || data.subscriptionExpiresAt is timestamp) &&
              (!('activePlanId' in data) || (data.activePlanId is string && data.activePlanId.size() <= 40)) &&
              (!('lastVerifiedOrderId' in data) || (data.lastVerifiedOrderId is string && data.lastVerifiedOrderId.size() <= 80)) &&
@@ -151,26 +297,26 @@ service cloud.firestore {
              data.grammarScore is int && data.grammarScore >= 0 && data.grammarScore <= 100 &&
              data.vocabularyScore is int && data.vocabularyScore >= 0 && data.vocabularyScore <= 100 &&
              data.confidenceScore is int && data.confidenceScore >= 0 && data.confidenceScore <= 100 &&
-             data.strengths is list && data.strengths.size() <= 10 && (data.strengths.size() == 0 || data.strengths[0] is string) &&
-             data.weaknesses is list && data.weaknesses.size() <= 10 && (data.weaknesses.size() == 0 || data.weaknesses[0] is string) &&
-             data.correctedSentences is list && data.correctedSentences.size() <= 15 && (data.correctedSentences.size() == 0 || data.correctedSentences[0] is string) &&
-             data.recommendations is list && data.recommendations.size() <= 10 && (data.recommendations.size() == 0 || data.recommendations[0] is string) &&
+             isStringList10(data.strengths, data.strengths.size(), '^(?s).{0,300}$') &&
+             isStringList10(data.weaknesses, data.weaknesses.size(), '^(?s).{0,300}$') &&
+             isStringList15(data.correctedSentences, data.correctedSentences.size(), '^(?s).{0,400}$') &&
+             isStringList10(data.recommendations, data.recommendations.size(), '^(?s).{0,300}$') &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
     function isValidGeneratedLesson(data) {
-      return data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
-             isValidCefr(data.cefrLevel) &&
-             data.goal is string && data.goal.size() >= 1 && data.goal.size() <= 160 &&
-             data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 160 &&
+      return data.title.matches('^(?s).{1,140}$') &&
+             data.cefrLevel in ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'] &&
+             data.goal.matches('^(?s).{1,160}$') &&
+             data.topic.matches('^(?s).{1,160}$') &&
              data.durationMinutes is int && data.durationMinutes >= 5 && data.durationMinutes <= 60 &&
              data.introduction is string && data.introduction.size() >= 1 && data.introduction.size() <= 1500 &&
              data.grammarSummary is string && data.grammarSummary.size() >= 1 && data.grammarSummary.size() <= 2000 &&
-             data.vocabulary is list && data.vocabulary.size() <= 20 && (data.vocabulary.size() == 0 || data.vocabulary[0] is string) &&
-             data.dialogueLines is list && data.dialogueLines.size() <= 20 && (data.dialogueLines.size() == 0 || data.dialogueLines[0] is string) &&
-             data.exercises is list && data.exercises.size() <= 20 && (data.exercises.size() == 0 || data.exercises[0] is string) &&
-             data.speakingTask is string && data.speakingTask.size() >= 1 && data.speakingTask.size() <= 1000 &&
+             isStringList20(data.vocabulary, data.vocabulary.size(), '^(?s).{0,300}$') &&
+             isStringList20(data.dialogueLines, data.dialogueLines.size(), '^(?s).{0,400}$') &&
+             isStringList20(data.exercises, data.exercises.size(), '^(?s).{0,400}$') &&
+             data.speakingTask.matches('^(?s).{1,1000}$') &&
              data.completed is bool &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -204,7 +350,7 @@ service cloud.firestore {
              isValidCefr(data.cefrLevel) &&
              data.introduction is string && data.introduction.size() >= 1 && data.introduction.size() <= 1500 &&
              data.explanation is string && data.explanation.size() >= 1 && data.explanation.size() <= 3000 &&
-             data.examples is list && data.examples.size() <= 20 && (data.examples.size() == 0 || data.examples[0] is string) &&
+             isStringList20(data.examples, data.examples.size(), '^(?s).{0,400}$') &&
              data.published is bool &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -225,7 +371,7 @@ service cloud.firestore {
       return data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
              data.explanation is string && data.explanation.size() >= 1 && data.explanation.size() <= 3000 &&
              data.bengaliExplanation is string && data.bengaliExplanation.size() >= 1 && data.bengaliExplanation.size() <= 3000 &&
-             data.examples is list && data.examples.size() <= 20 && (data.examples.size() == 0 || data.examples[0] is string) &&
+             isStringList20(data.examples, data.examples.size(), '^(?s).{0,400}$') &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -240,12 +386,7 @@ service cloud.firestore {
     }
 
     function isValidAppConfig(data) {
-      return data.freeDailyAiLimit is int && data.freeDailyAiLimit >= 1 && data.freeDailyAiLimit <= 100 &&
-             data.freeDailyLessonGeneratorLimit is int && data.freeDailyLessonGeneratorLimit >= 1 && data.freeDailyLessonGeneratorLimit <= 50 &&
-             data.adsEnabledForFree is bool &&
-             data.monthlyPriceDisplay is string && data.monthlyPriceDisplay.size() >= 1 && data.monthlyPriceDisplay.size() <= 40 &&
-             data.yearlyPriceDisplay is string && data.yearlyPriceDisplay.size() >= 1 && data.yearlyPriceDisplay.size() <= 40 &&
-             (!('maintenanceMode' in data) || data.maintenanceMode is bool) &&
+      return (!('maintenanceMode' in data) || data.maintenanceMode is bool) &&
              (!('maintenanceMessage' in data) || (data.maintenanceMessage is string && data.maintenanceMessage.size() <= 400)) &&
              (!('tutorEnabled' in data) || data.tutorEnabled is bool) &&
              (!('fluencyXRayEnabled' in data) || data.fluencyXRayEnabled is bool) &&
@@ -270,7 +411,10 @@ service cloud.firestore {
     match /admins/{adminUid} {
       allow get: if isValidId(adminUid) && (isOwner(adminUid) || isAdminOrStaff());
       allow list: if isAdminOrStaff();
-      allow create, update, delete: if isPrimaryAdmin() && isValidId(adminUid);
+      allow create, update: if isPrimaryAdmin() &&
+                               isValidId(adminUid) &&
+                               (!('aiAccessAuthorized' in incoming()) || incoming().aiAccessAuthorized is bool);
+      allow delete: if isPrimaryAdmin() && isValidId(adminUid);
     }
 
     // Users & user-scoped subcollections
@@ -291,8 +435,13 @@ service cloud.firestore {
                          'reminderHour', 'reminderMinute', 'onboardingDone', 'role',
                          'createdAt', 'updatedAt'
                        ]) &&
+                       incoming().xp == 0 &&
+                       incoming().streakDays in [0, 1] &&
+                       (!('lessonsCompletedCount' in incoming()) || incoming().lessonsCompletedCount == 0) &&
+                       (!('speakingMinutes' in incoming()) || incoming().speakingMinutes == 0) &&
+                       (!('placementCompleted' in incoming()) || incoming().placementCompleted == false) &&
                        (!('premiumActive' in incoming()) || incoming().premiumActive == false) &&
-                       (!('subscriptionTier' in incoming()) || incoming().subscriptionTier == 'FREE') &&
+                       (!('subscriptionTier' in incoming()) || incoming().subscriptionTier == 'NONE') &&
                        (!('role' in incoming()) || incoming().role == 'USER' || (incoming().role == 'ADMIN' && isPrimaryAdmin())) &&
                        isValidUserProfile(incoming());
 
@@ -301,22 +450,15 @@ service cloud.firestore {
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
                        incoming().get('premiumActive', false) == existing().get('premiumActive', false) &&
-                       incoming().get('subscriptionTier', 'FREE') == existing().get('subscriptionTier', 'FREE') &&
+                       incoming().get('subscriptionTier', 'NONE') == existing().get('subscriptionTier', 'NONE') &&
                        incoming().get('subscriptionExpiresAt', null) == existing().get('subscriptionExpiresAt', null) &&
                        incoming().get('activePlanId', '') == existing().get('activePlanId', '') &&
                        incoming().get('lastVerifiedOrderId', '') == existing().get('lastVerifiedOrderId', '') && (
                          isPrimaryAdmin() ||
-                         (isStaff() &&
-                          userId != request.auth.uid &&
-                          !isProtectedStaffDoc(userId) &&
-                          (!('role' in existing()) || existing().role == 'USER') &&
-                          (!('role' in incoming()) || incoming().role == 'USER')) ||
                          (isOwner(userId) &&
                           incoming().diff(existing()).affectedKeys().hasOnly([
                             'username', 'nativeLanguage', 'learningGoals', 'dailyGoalMinutes',
-                            'cefrLevel', 'photoUri', 'xp', 'streakDays', 'lastActiveDate',
-                            'lessonsCompletedCount', 'speakingMinutes', 'placementCompleted',
-                            'leaderboardOptIn',
+                            'cefrLevel', 'photoUri', 'leaderboardOptIn',
                             'preferredVoiceName', 'speechSpeed', 'reminderEnabled',
                             'reminderHour', 'reminderMinute', 'onboardingDone', 'updatedAt'
                           ]))
@@ -324,26 +466,26 @@ service cloud.firestore {
 
       allow delete: if isValidId(userId) && (
         isOwner(userId) ||
-        isPrimaryAdmin() ||
-        (isStaff() && userId != request.auth.uid && isTargetRegularLearner(userId))
+        isPrimaryAdmin()
       );
 
       match /lesson_progress/{lessonId} {
         allow get: if isValidId(lessonId) && (isOwner(userId) || isAdminOrStaff());
         allow list: if isOwner(userId) || isAdminOrStaff();
         allow create: if isValidId(lessonId) && isOwner(userId) &&
+                         (canLearn() || isPrimaryAdmin()) &&
                          incoming().keys().hasAll(['lessonId', 'category', 'cefrLevel', 'completed', 'score', 'createdAt', 'updatedAt']) &&
                          incoming().keys().hasOnly(['lessonId', 'category', 'cefrLevel', 'completed', 'score', 'feedback', 'createdAt', 'updatedAt']) &&
                          isValidLessonProgress(incoming());
         allow update: if isValidId(lessonId) && isOwner(userId) &&
+                         (canLearn() || isPrimaryAdmin()) &&
                          isValidLessonProgress(incoming()) &&
                          incoming().lessonId == existing().lessonId &&
                          incoming().createdAt == existing().createdAt &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['completed', 'score', 'feedback', 'updatedAt']);
         allow delete: if isValidId(lessonId) && (
-          isOwner(userId) ||
-          isPrimaryAdmin() ||
-          (isStaff() && userId != request.auth.uid && isTargetRegularLearner(userId))
+          (isOwner(userId) && canLearn()) ||
+          isPrimaryAdmin()
         );
       }
 
@@ -351,18 +493,19 @@ service cloud.firestore {
         allow get: if isValidId(wordId) && (isOwner(userId) || isAdminOrStaff());
         allow list: if isOwner(userId) || isAdminOrStaff();
         allow create: if isValidId(wordId) && isOwner(userId) &&
+                         (canLearn() || isPrimaryAdmin()) &&
                          incoming().keys().hasAll(['word', 'bengaliMeaning', 'englishDefinition', 'exampleSentence', 'category', 'cefrLevel', 'favorite', 'masteryLevel', 'repetitions', 'nextReviewEpochDay', 'createdAt', 'updatedAt']) &&
                          incoming().keys().hasOnly(['word', 'bengaliMeaning', 'englishDefinition', 'exampleSentence', 'category', 'cefrLevel', 'favorite', 'masteryLevel', 'repetitions', 'nextReviewEpochDay', 'createdAt', 'updatedAt']) &&
                          isValidSavedWord(incoming());
         allow update: if isValidId(wordId) && isOwner(userId) &&
+                         (canLearn() || isPrimaryAdmin()) &&
                          isValidSavedWord(incoming()) &&
                          incoming().word == existing().word &&
                          incoming().createdAt == existing().createdAt &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['favorite', 'masteryLevel', 'repetitions', 'nextReviewEpochDay', 'updatedAt']);
         allow delete: if isValidId(wordId) && (
-          isOwner(userId) ||
-          isPrimaryAdmin() ||
-          (isStaff() && userId != request.auth.uid && isTargetRegularLearner(userId))
+          (isOwner(userId) && canLearn()) ||
+          isPrimaryAdmin()
         );
       }
 
@@ -370,17 +513,18 @@ service cloud.firestore {
         allow get: if isValidId(sessionId) && (isOwner(userId) || isAdminOrStaff());
         allow list: if isOwner(userId) || isAdminOrStaff();
         allow create: if isValidId(sessionId) && isOwner(userId) &&
+                         (canLearn() || isPrimaryAdmin()) &&
                          incoming().keys().hasAll(['mode', 'scenario', 'difficulty', 'title', 'transcriptSummary', 'messageCount', 'createdAt', 'updatedAt']) &&
                          incoming().keys().hasOnly(['mode', 'scenario', 'difficulty', 'title', 'transcriptSummary', 'messageCount', 'createdAt', 'updatedAt']) &&
                          isValidTutorSession(incoming());
         allow update: if isValidId(sessionId) && isOwner(userId) &&
+                         (canLearn() || isPrimaryAdmin()) &&
                          isValidTutorSession(incoming()) &&
                          incoming().createdAt == existing().createdAt &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'transcriptSummary', 'messageCount', 'updatedAt']);
         allow delete: if isValidId(sessionId) && (
-          isOwner(userId) ||
-          isPrimaryAdmin() ||
-          (isStaff() && userId != request.auth.uid && isTargetRegularLearner(userId))
+          (isOwner(userId) && canLearn()) ||
+          isPrimaryAdmin()
         );
       }
 
@@ -388,14 +532,13 @@ service cloud.firestore {
         allow get: if isValidId(reportId) && (isOwner(userId) || isAdminOrStaff());
         allow list: if isOwner(userId) || isAdminOrStaff();
         allow create: if isValidId(reportId) && isOwner(userId) &&
-                         incoming().keys().hasAll(['topic', 'transcript', 'durationSeconds', 'wordsPerMinute', 'fillerWordCount', 'overallScore', 'fluencyScore', 'grammarScore', 'vocabularyScore', 'confidenceScore', 'strengths', 'weaknesses', 'correctedSentences', 'recommendations', 'createdAt', 'updatedAt']) &&
+                         (canLearn() || isPrimaryAdmin()) &&
                          incoming().keys().hasOnly(['topic', 'transcript', 'durationSeconds', 'wordsPerMinute', 'fillerWordCount', 'overallScore', 'fluencyScore', 'grammarScore', 'vocabularyScore', 'confidenceScore', 'strengths', 'weaknesses', 'correctedSentences', 'recommendations', 'createdAt', 'updatedAt']) &&
                          isValidFluencyReport(incoming());
         allow update: if false;
         allow delete: if isValidId(reportId) && (
-          isOwner(userId) ||
-          isPrimaryAdmin() ||
-          (isStaff() && userId != request.auth.uid && isTargetRegularLearner(userId))
+          (isOwner(userId) && canLearn()) ||
+          isPrimaryAdmin()
         );
       }
 
@@ -403,17 +546,17 @@ service cloud.firestore {
         allow get: if isValidId(lessonId) && (isOwner(userId) || isAdminOrStaff());
         allow list: if isOwner(userId) || isAdminOrStaff();
         allow create: if isValidId(lessonId) && isOwner(userId) &&
-                         incoming().keys().hasAll(['title', 'cefrLevel', 'goal', 'topic', 'durationMinutes', 'introduction', 'grammarSummary', 'vocabulary', 'dialogueLines', 'exercises', 'speakingTask', 'completed', 'createdAt', 'updatedAt']) &&
+                         (canLearn() || isPrimaryAdmin()) &&
                          incoming().keys().hasOnly(['title', 'cefrLevel', 'goal', 'topic', 'durationMinutes', 'introduction', 'grammarSummary', 'vocabulary', 'dialogueLines', 'exercises', 'speakingTask', 'completed', 'createdAt', 'updatedAt']) &&
                          isValidGeneratedLesson(incoming());
         allow update: if isValidId(lessonId) && isOwner(userId) &&
+                         (canLearn() || isPrimaryAdmin()) &&
                          isValidGeneratedLesson(incoming()) &&
                          incoming().createdAt == existing().createdAt &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['completed', 'updatedAt']);
         allow delete: if isValidId(lessonId) && (
-          isOwner(userId) ||
-          isPrimaryAdmin() ||
-          (isStaff() && userId != request.auth.uid && isTargetRegularLearner(userId))
+          (isOwner(userId) && canLearn()) ||
+          isPrimaryAdmin()
         );
       }
 
@@ -421,93 +564,84 @@ service cloud.firestore {
         allow get: if isValidId(resultId) && (isOwner(userId) || isAdminOrStaff());
         allow list: if isOwner(userId) || isAdminOrStaff();
         allow create: if isValidId(resultId) && isOwner(userId) &&
+                         (canLearn() || isPrimaryAdmin()) &&
                          incoming().keys().hasAll(['testType', 'title', 'score', 'correctCount', 'totalCount', 'timeTakenSeconds', 'recommendedLevel', 'summary', 'createdAt', 'updatedAt']) &&
                          incoming().keys().hasOnly(['testType', 'title', 'score', 'correctCount', 'totalCount', 'timeTakenSeconds', 'recommendedLevel', 'summary', 'createdAt', 'updatedAt']) &&
                          isValidTestResult(incoming());
         allow update: if false;
         allow delete: if isValidId(resultId) && (
-          isOwner(userId) ||
-          isPrimaryAdmin() ||
-          (isStaff() && userId != request.auth.uid && isTargetRegularLearner(userId))
+          (isOwner(userId) && canLearn()) ||
+          isPrimaryAdmin()
         );
       }
     }
 
-    // Opt-in PII-free public leaderboard
+    // Opt-in PII-free public leaderboard (scores/rankings strictly server-written)
     match /leaderboard/{userId} {
       allow get: if isValidId(userId) && isSignedIn();
       allow list: if isSignedIn();
-      allow create: if isValidId(userId) && isOwner(userId) &&
-                       incoming().userId == request.auth.uid &&
-                       incoming().keys().hasAll(['userId', 'username', 'cefrLevel', 'xp', 'streakDays', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'username', 'cefrLevel', 'xp', 'streakDays', 'updatedAt']) &&
-                       isValidLeaderboardEntry(incoming());
-      allow update: if isValidId(userId) && isOwner(userId) &&
-                       isValidLeaderboardEntry(incoming()) &&
-                       incoming().userId == existing().userId &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['username', 'cefrLevel', 'xp', 'streakDays', 'updatedAt']);
+      allow create, update: if false;
       allow delete: if isValidId(userId) && (
         isOwner(userId) ||
-        isPrimaryAdmin() ||
-        (isStaff() && userId != request.auth.uid && isTargetRegularLearner(userId))
+        isPrimaryAdmin()
       );
     }
 
-    // Admin & Staff managed content
+    // Primary Admin managed content (Staff has read/triage support permissions only)
     match /announcements/{announcementId} {
       allow get: if isValidId(announcementId) && isSignedIn();
       allow list: if isSignedIn();
-      allow create: if isValidId(announcementId) && isAdminOrStaff() &&
+      allow create: if isValidId(announcementId) && isPrimaryAdmin() &&
                        incoming().keys().hasAll(['title', 'message', 'priority', 'active', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly(['title', 'message', 'priority', 'active', 'createdAt', 'updatedAt']) &&
                        isValidAnnouncement(incoming());
-      allow update: if isValidId(announcementId) && isAdminOrStaff() &&
+      allow update: if isValidId(announcementId) && isPrimaryAdmin() &&
                        isValidAnnouncement(incoming()) &&
                        incoming().createdAt == existing().createdAt &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'message', 'priority', 'active', 'updatedAt']);
-      allow delete: if isValidId(announcementId) && isAdminOrStaff();
+      allow delete: if isValidId(announcementId) && isPrimaryAdmin();
     }
 
     match /custom_lessons/{lessonId} {
-      allow get: if isValidId(lessonId) && isSignedIn();
-      allow list: if isSignedIn();
-      allow create: if isValidId(lessonId) && isAdminOrStaff() &&
+      allow get: if isValidId(lessonId) && ((canLearn() && existing().published == true) || isAuthorizedAiOrContentAdmin());
+      allow list: if (canLearn() && existing().published == true) || isAuthorizedAiOrContentAdmin();
+      allow create: if isValidId(lessonId) && isPrimaryAdmin() &&
                        incoming().keys().hasAll(['title', 'category', 'cefrLevel', 'introduction', 'explanation', 'examples', 'published', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly(['title', 'category', 'cefrLevel', 'introduction', 'explanation', 'examples', 'published', 'createdAt', 'updatedAt']) &&
                        isValidCustomLesson(incoming());
-      allow update: if isValidId(lessonId) && isAdminOrStaff() &&
+      allow update: if isValidId(lessonId) && isPrimaryAdmin() &&
                        isValidCustomLesson(incoming()) &&
                        incoming().createdAt == existing().createdAt &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'cefrLevel', 'introduction', 'explanation', 'examples', 'published', 'updatedAt']);
-      allow delete: if isValidId(lessonId) && isAdminOrStaff();
+      allow delete: if isValidId(lessonId) && isPrimaryAdmin();
     }
 
     match /custom_vocabulary/{wordId} {
-      allow get: if isValidId(wordId) && isSignedIn();
-      allow list: if isSignedIn();
-      allow create: if isValidId(wordId) && isAdminOrStaff() &&
+      allow get: if isValidId(wordId) && (canLearn() || isAuthorizedAiOrContentAdmin());
+      allow list: if canLearn() || isAuthorizedAiOrContentAdmin();
+      allow create: if isValidId(wordId) && isPrimaryAdmin() &&
                        incoming().keys().hasAll(['word', 'bengaliMeaning', 'englishDefinition', 'exampleSentence', 'category', 'cefrLevel', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly(['word', 'bengaliMeaning', 'englishDefinition', 'exampleSentence', 'category', 'cefrLevel', 'createdAt', 'updatedAt']) &&
                        isValidCustomVocabulary(incoming());
-      allow update: if isValidId(wordId) && isAdminOrStaff() &&
+      allow update: if isValidId(wordId) && isPrimaryAdmin() &&
                        isValidCustomVocabulary(incoming()) &&
                        incoming().createdAt == existing().createdAt &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['word', 'bengaliMeaning', 'englishDefinition', 'exampleSentence', 'category', 'cefrLevel', 'updatedAt']);
-      allow delete: if isValidId(wordId) && isAdminOrStaff();
+      allow delete: if isValidId(wordId) && isPrimaryAdmin();
     }
 
     match /custom_grammar/{topicId} {
-      allow get: if isValidId(topicId) && isSignedIn();
-      allow list: if isSignedIn();
-      allow create: if isValidId(topicId) && isAdminOrStaff() &&
+      allow get: if isValidId(topicId) && (canLearn() || isAuthorizedAiOrContentAdmin());
+      allow list: if canLearn() || isAuthorizedAiOrContentAdmin();
+      allow create: if isValidId(topicId) && isPrimaryAdmin() &&
                        incoming().keys().hasAll(['title', 'explanation', 'bengaliExplanation', 'examples', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly(['title', 'explanation', 'bengaliExplanation', 'examples', 'createdAt', 'updatedAt']) &&
                        isValidCustomGrammar(incoming());
-      allow update: if isValidId(topicId) && isAdminOrStaff() &&
+      allow update: if isValidId(topicId) && isPrimaryAdmin() &&
                        isValidCustomGrammar(incoming()) &&
                        incoming().createdAt == existing().createdAt &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'explanation', 'bengaliExplanation', 'examples', 'updatedAt']);
-      allow delete: if isValidId(topicId) && isAdminOrStaff();
+      allow delete: if isValidId(topicId) && isPrimaryAdmin();
     }
 
     match /reported_problems/{reportId} {
@@ -524,17 +658,15 @@ service cloud.firestore {
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
-      allow delete: if isValidId(reportId) && isAdminOrStaff();
+      allow delete: if isValidId(reportId) && isPrimaryAdmin();
     }
 
     match /app_config/{configId} {
       allow get: if isValidId(configId) && isSignedIn();
       allow list: if isAdminOrStaff();
       allow create, update: if isValidId(configId) && isPrimaryAdmin() &&
-                               incoming().keys().hasAll(['freeDailyAiLimit', 'freeDailyLessonGeneratorLimit', 'adsEnabledForFree', 'monthlyPriceDisplay', 'yearlyPriceDisplay', 'updatedAt']) &&
+                               incoming().keys().hasAll(['updatedAt']) &&
                                incoming().keys().hasOnly([
-                                 'freeDailyAiLimit', 'freeDailyLessonGeneratorLimit', 'adsEnabledForFree',
-                                 'monthlyPriceDisplay', 'yearlyPriceDisplay',
                                  'maintenanceMode', 'maintenanceMessage',
                                  'tutorEnabled', 'fluencyXRayEnabled', 'lessonGeneratorEnabled',
                                  'aiTeacherEnabled', 'aiVoiceEnabled', 'leaderboardEnabled',
@@ -548,37 +680,24 @@ service cloud.firestore {
     }
 
     // Official Download Website configuration (public read, verified admin write only)
-    function isValidHttpsOrEmpty(value) {
-      return value is string && (value == '' || value.matches('^https://.+'));
-    }
-
-    function isValidWebsiteLogoUrl(value) {
-      return value is string && (
-        value == '' ||
-        value.matches('^https://.+') ||
-        value.matches('^assets/[a-zA-Z0-9._-]+$')
-      );
-    }
-
     function isValidWebsiteConfig(data) {
       return data.appName is string && data.appName.size() > 0 && data.appName.size() <= 80 &&
              data.versionName is string && data.versionName.size() > 0 && data.versionName.size() <= 32 &&
              data.versionCode is int && data.versionCode >= 1 && data.versionCode <= 1000000 &&
-             isValidHttpsOrEmpty(data.apkDownloadUrl) &&
-             isValidWebsiteLogoUrl(data.logoUrl) &&
-             data.supportEmail is string && data.supportEmail.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$') &&
-             (!('whatsNew' in data) || (data.whatsNew is list && data.whatsNew.size() <= 30)) &&
-             (!('screenshots' in data) || (data.screenshots is list && data.screenshots.size() <= 30)) &&
-             (!('faqs' in data) || (data.faqs is list && data.faqs.size() <= 50)) &&
-             (!('legal' in data) || data.legal is map) &&
+             (data.apkDownloadUrl == '' || data.apkDownloadUrl.matches('^https://.+')) &&
+             (data.logoUrl == '' || data.logoUrl.matches('^(https://.+|assets/[a-zA-Z0-9._-]+)$')) &&
+             data.supportEmail.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$') &&
+             (!('whatsNew' in data) || isStringList10(data.whatsNew, data.whatsNew.size(), '^(?s).{0,300}$')) &&
+             (!('screenshots' in data) || isScreenshotList6(data.screenshots, data.screenshots.size())) &&
+             (!('faqs' in data) || isFaqList8(data.faqs, data.faqs.size())) &&
+             (!('legal' in data) || isValidLegalMap(data.legal)) &&
              data.updatedBy == request.auth.uid &&
              data.updatedAt == request.time;
     }
 
-    match /website_config/{docId} {
-      allow read: if docId == 'main';
-      allow create, update: if docId == 'main' &&
-                               isAdminOrStaff() &&
+    match /website_config/main {
+      allow read: if true;
+      allow create, update: if isPrimaryAdmin() &&
                                isValidWebsiteConfig(incoming());
       allow delete: if false;
     }
@@ -615,6 +734,38 @@ service cloud.firestore {
     match /payment_security_events/{eventId} {
       allow read: if isAdminOrStaff();
       allow write: if false;
+    }
+
+    // Permanent one-time ₹1 trial claim records: owner or admin can read; strictly backend-written.
+    match /trial_claims/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdminOrStaff());
+      allow list: if isAdminOrStaff();
+      allow write: if false;
+    }
+
+    // Ephemeral concurrency lock for pending trial checkout orders: server-only.
+    match /pending_trial_locks/{userId} {
+      allow read, write: if false;
+    }
+
+    // Ephemeral concurrency lock for pending regular-plan checkout orders: server-only.
+    match /pending_plan_locks/{lockId} {
+      allow read, write: if false;
+    }
+
+    // Daily UTC AI fair-use quota counters: strictly server-only.
+    match /ai_daily_usage/{usageId} {
+      allow read, write: if false;
+    }
+
+    // Per-request AI quota reservation & idempotent refund records: strictly server-only.
+    match /ai_usage_reservations/{reservationId} {
+      allow read, write: if false;
+    }
+
+    // Server-only gamification activity idempotency ledger: strictly backend-written.
+    match /gamification_events/{eventId} {
+      allow read, write: if false;
     }
   }
 }

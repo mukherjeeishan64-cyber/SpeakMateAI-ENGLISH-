@@ -2,6 +2,7 @@ import { initializeApp, cert, getApps } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { getFirestore, FieldValue, Timestamp } from "firebase-admin/firestore";
 import { createPaymentService } from "./service.js";
+import { createAiProxyService } from "./aiService.js";
 
 export const REGION = "asia-south1";
 export const DATABASE_ID =
@@ -59,6 +60,14 @@ function getWebhookUrl() {
   return `https://${REGION}-${project}.cloudfunctions.net/famgatewayWebhook`;
 }
 
+const DEFAULT_TRIAL_CUTOFF_ISO = "2026-12-22T06:00:00Z";
+
+function getTrialCutoffMs() {
+  const raw = String(process.env.TRIAL_ELIGIBILITY_CUTOFF_ISO || DEFAULT_TRIAL_CUTOFF_ISO).trim();
+  const ms = Date.parse(raw);
+  return Number.isFinite(ms) ? ms : Date.parse(DEFAULT_TRIAL_CUTOFF_ISO);
+}
+
 const service = createPaymentService({
   db,
   auth,
@@ -68,6 +77,30 @@ const service = createPaymentService({
   isTimestamp: (v) => v instanceof Timestamp,
   getApiKey: getFamGatewayApiKey,
   getWebhookUrl,
+  getAllowedOrigins,
+  primaryAdminEmail: PRIMARY_ADMIN_EMAIL,
+  getTrialCutoffMs
+});
+
+export function getGeminiApiKey() {
+  const key = String(process.env.GEMINI_API_KEY || "").trim();
+  return key || null;
+}
+
+function getAdminDailyAiLimit() {
+  const raw = String(process.env.ADMIN_DAILY_AI_LIMIT || "").trim();
+  if (!raw) return null;
+  const n = Math.floor(Number(raw));
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+const aiService = createAiProxyService({
+  db,
+  auth,
+  serverTimestamp: () => FieldValue.serverTimestamp(),
+  isTimestamp: (v) => v instanceof Timestamp,
+  getGeminiApiKey,
+  getAdminDailyAiLimit,
   getAllowedOrigins,
   primaryAdminEmail: PRIMARY_ADMIN_EMAIL
 });
@@ -82,3 +115,15 @@ export const {
   handleAdminMarkRefund,
   runExpireSubscriptions
 } = service;
+
+export const {
+  handleGetAiUsage,
+  handleAiTutor,
+  handleAiVoiceCall,
+  handleAiAnimatedTutor,
+  handleAiFluencyXRay,
+  handleAiLessonGenerator,
+  handleAiTeacher,
+  handleAiTranslate,
+  handleAiTts
+} = aiService;

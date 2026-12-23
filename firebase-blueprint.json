@@ -20,7 +20,7 @@
         "placementCompleted": { "type": "boolean", "description": "Whether initial placement test was completed." },
         "leaderboardOptIn": { "type": "boolean", "description": "Whether the learner opts into the public leaderboard." },
         "premiumActive": { "type": "boolean", "description": "Whether a verified Play Billing subscription is active." },
-        "subscriptionTier": { "type": "string", "enum": ["FREE", "PREMIUM_MONTHLY", "PREMIUM_YEARLY"] },
+        "subscriptionTier": { "type": "string", "enum": ["NONE", "TRIAL_1DAY", "PREMIUM_WEEKLY", "PREMIUM_MONTHLY", "PREMIUM_YEARLY"] },
         "preferredVoiceName": { "type": "string", "description": "Preferred Android TTS voice name." },
         "speechSpeed": { "type": "number", "description": "TTS speaking rate multiplier (0.5 to 2.0)." },
         "reminderEnabled": { "type": "boolean", "description": "Daily practice notification reminder toggle." },
@@ -245,11 +245,6 @@
       "description": "Admin-managed app & subscription configuration.",
       "type": "object",
       "properties": {
-        "freeDailyAiLimit": { "type": "integer" },
-        "freeDailyLessonGeneratorLimit": { "type": "integer" },
-        "adsEnabledForFree": { "type": "boolean" },
-        "monthlyPriceDisplay": { "type": "string" },
-        "yearlyPriceDisplay": { "type": "string" },
         "maintenanceMode": { "type": "boolean" },
         "maintenanceMessage": { "type": "string" },
         "tutorEnabled": { "type": "boolean" },
@@ -270,7 +265,7 @@
         "defaultReminderHour": { "type": "integer" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["freeDailyAiLimit", "freeDailyLessonGeneratorLimit", "adsEnabledForFree", "monthlyPriceDisplay", "yearlyPriceDisplay", "updatedAt"]
+      "required": ["updatedAt"]
     },
     "AdminAccount": {
       "title": "AdminAccount",
@@ -284,6 +279,30 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "createdAt"]
+    },
+    "TrialClaim": {
+      "title": "TrialClaim",
+      "description": "Permanent server-only record proving a Firebase UID redeemed the one-time ₹1 One-Day Trial.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "orderId": { "type": "string" },
+        "planId": { "type": "string" },
+        "claimedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "orderId", "planId", "claimedAt"]
+    },
+    "PendingTrialLock": {
+      "title": "PendingTrialLock",
+      "description": "Server-only concurrency lock preventing duplicate simultaneous ₹1 trial checkout orders.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "orderId": { "type": "string" },
+        "status": { "type": "string" },
+        "expiresAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "orderId", "status", "expiresAt"]
     }
   },
   "firestore": {
@@ -342,6 +361,14 @@
     "/app_config/{configId}": {
       "schema": { "$ref": "#/entities/AppConfig" },
       "description": "Admin-managed app & subscription configuration."
+    },
+    "/trial_claims/{userId}": {
+      "schema": { "$ref": "#/entities/TrialClaim" },
+      "description": "Server-only permanent one-time ₹1 trial claim ledger keyed by Firebase UID."
+    },
+    "/pending_trial_locks/{userId}": {
+      "schema": { "$ref": "#/entities/PendingTrialLock" },
+      "description": "Server-only lock preventing concurrent pending ₹1 trial orders."
     }
   }
 }

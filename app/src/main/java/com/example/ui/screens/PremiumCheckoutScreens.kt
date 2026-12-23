@@ -86,10 +86,11 @@ internal fun formatDateOnly(millis: Long?): String {
 }
 
 internal fun tierLabel(tier: String): String = when (tier.uppercase()) {
+    "TRIAL_1DAY" -> "One-Day Trial"
     "PREMIUM_WEEKLY" -> "Weekly Premium"
     "PREMIUM_MONTHLY" -> "Monthly Premium"
     "PREMIUM_YEARLY" -> "Yearly Premium"
-    else -> "Free"
+    else -> "No Active Plan"
 }
 
 @Composable
@@ -400,16 +401,23 @@ fun FamGatewayPaymentFlowCard(
 fun SubscriptionStatusBannerCard(
     profile: UserProfile,
     subscription: UserSubscription?,
-    config: AppConfig,
-    bonusCredits: Int,
     onRefresh: () -> Unit
 ) {
     val expiresMs = subscription?.expiresAt?.toDate()?.time ?: profile.subscriptionExpiresAt?.toDate()?.time
+    val candidateTier = subscription?.tier?.takeIf { it.isNotBlank() } ?: profile.subscriptionTier
+    val isPaidTier = candidateTier.uppercase() in setOf(
+        "TRIAL_1DAY", "PREMIUM_WEEKLY", "PREMIUM_MONTHLY", "PREMIUM_YEARLY"
+    )
     val isActive = (subscription?.active ?: profile.premiumActive) &&
+        isPaidTier &&
         (expiresMs == null || expiresMs > System.currentTimeMillis())
-    val activeTier = if (isActive) (subscription?.tier ?: profile.subscriptionTier) else "FREE"
+    val activeTier = if (isActive) candidateTier else "NONE"
+    val wasTrial = !isActive && candidateTier.equals("TRIAL_1DAY", ignoreCase = true)
     val daysLeft = if (isActive && expiresMs != null) {
         ((expiresMs - System.currentTimeMillis()) / (24L * 60L * 60L * 1000L)).coerceAtLeast(0L)
+    } else 0L
+    val hoursLeft = if (isActive && expiresMs != null) {
+        ((expiresMs - System.currentTimeMillis()) / (60L * 60L * 1000L)).coerceAtLeast(0L)
     } else 0L
 
     ClayCard(
@@ -423,23 +431,32 @@ fun SubscriptionStatusBannerCard(
                 ClayIconOrb(
                     icon = Icons.Default.WorkspacePremium,
                     contentDescription = null,
-                    accentColor = if (isActive) Emerald500 else Gold500,
+                    accentColor = if (isActive) Emerald500 else Coral500,
                     size = 48.dp
                 )
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
-                        if (isActive) "Active: ${tierLabel(activeTier)}" else "Current Plan: Free",
+                        when {
+                            isActive -> "Active: ${tierLabel(activeTier)}"
+                            wasTrial -> "One-Day Trial Expired"
+                            else -> "No Active Subscription"
+                        },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        if (isActive && expiresMs != null) {
-                            "Expires ${formatDateOnly(expiresMs)} ($daysLeft days left)"
-                        } else if (isActive) {
-                            "Unlimited AI Tutor turns, Fluency X-Ray, and ad-free experience."
-                        } else {
-                            "Free: ${config.freeDailyAiLimit} AI turns/day • ${config.freeDailyLessonGeneratorLimit} AI lessons/day • Bonus: $bonusCredits"
+                        when {
+                            isActive && activeTier.equals("TRIAL_1DAY", ignoreCase = true) && expiresMs != null ->
+                                "Expires ${formatDateTime(expiresMs)} (${hoursLeft}h left) • No auto-debit"
+                            isActive && expiresMs != null ->
+                                "Expires ${formatDateOnly(expiresMs)} ($daysLeft days left)"
+                            isActive ->
+                                "Unlimited AI Tutor, all lessons, Fluency X-Ray & ad-free learning."
+                            wasTrial ->
+                                "Choose Weekly, Monthly, or Yearly Premium to continue learning."
+                            else ->
+                                "Subscribe to a plan below to unlock all lessons, AI Tutor & speaking tools."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -449,7 +466,7 @@ fun SubscriptionStatusBannerCard(
                     Icon(Icons.Default.Refresh, contentDescription = "Sync subscription", modifier = Modifier.size(18.dp))
                 }
             }
-            if (isActive) {
+            if (isActive && !activeTier.equals("TRIAL_1DAY", ignoreCase = true)) {
                 Text(
                     "Note: Renewing early adds extra days onto your current expiry date — you never lose remaining paid days.",
                     style = MaterialTheme.typography.labelSmall,
@@ -467,10 +484,12 @@ fun ActivePlanCard(
     isBusy: Boolean,
     onSubscribe: (SubscriptionPlan) -> Unit
 ) {
+    val isTrial = plan.tier.equals("TRIAL_1DAY", ignoreCase = true)
     val isBest = plan.tier.equals("PREMIUM_YEARLY", ignoreCase = true) ||
         plan.badge.contains("Best", ignoreCase = true)
     val accent = when {
         isBest -> Gold500
+        isTrial -> Emerald500
         plan.tier.equals("PREMIUM_MONTHLY", ignoreCase = true) -> Teal500
         else -> Sapphire800
     }
@@ -522,9 +541,28 @@ fun ActivePlanCard(
                     color = if (isBest) Gold500 else Teal500
                 )
                 Text(
-                    "/ ${plan.durationDays} days (prepaid UPI pass)",
+                    if (isTrial) {
+                        "/ 1 day (one-time trial • no auto-debit)"
+                    } else {
+                        "/ ${plan.durationDays} days (prepaid UPI pass)"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = if (isBest) Color.White.copy(alpha = 0.75f) else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(
+                    Icons.Default.Bolt,
+                    contentDescription = null,
+                    tint = if (isBest) Gold500 else Teal500,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    "${plan.fairUseDailyAiLimit} AI requests / day (fair-use)",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (isBest) Color.White else MaterialTheme.colorScheme.onSurface
                 )
             }
 
@@ -544,15 +582,53 @@ fun ActivePlanCard(
                 }
             }
 
+            val paymentsEnabled = com.example.data.remote.FamGatewayApiClient.isPaymentsEnabled()
             ClayButton(
-                text = if (isCurrentPlan) "Extend ${plan.name} via UPI" else "Subscribe — ${formatInr(plan.priceInr)} via UPI",
+                text = when {
+                    !paymentsEnabled -> "Checkout Paused (Merchant Setup Pending)"
+                    isTrial -> "Start ${formatInr(plan.priceInr)} Trial via UPI"
+                    isCurrentPlan -> "Extend ${plan.name} via UPI"
+                    else -> "Subscribe — ${formatInr(plan.priceInr)} via UPI"
+                },
                 containerColor = accent,
                 contentColor = if (isBest) Sapphire950 else Color.White,
-                enabled = !isBusy && plan.active,
+                enabled = paymentsEnabled && !isBusy && plan.active,
                 onClick = { onSubscribe(plan) },
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("subscribe_plan_${plan.planId.ifBlank { plan.id }}")
+            )
+        }
+    }
+}
+
+@Composable
+fun TrialEligibilityNoteCard(reason: String) {
+    val message = when (reason) {
+        "trial_already_used" ->
+            "Your one-time ₹1 One-Day Trial has already been used on this account. Pick Weekly, Monthly, or Yearly Premium to continue."
+        "existing_paid_history" ->
+            "The ₹1 One-Day Trial is exclusively for brand-new accounts with no prior paid plans."
+        "not_new_account" ->
+            "The ₹1 One-Day Trial is available only for newly registered accounts. Choose a Premium plan below to unlock full access."
+        else -> return
+    }
+    ClayCard(
+        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+        cornerRadius = 20.dp,
+        shadowElevation = 4.dp,
+        modifier = Modifier.fillMaxWidth().testTag("trial_ineligible_card")
+    ) {
+        Row(
+            Modifier.padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(Icons.Default.Bolt, contentDescription = null, tint = Teal500, modifier = Modifier.size(20.dp))
+            Text(
+                message,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }

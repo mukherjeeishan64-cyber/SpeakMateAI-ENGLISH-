@@ -377,11 +377,6 @@ class FirestoreCacheManager(
     fun saveAppConfig(config: AppConfig) {
         put(KEY_APP_CONFIG, config, APP_CONFIG_TTL_MS)
         val o = JSONObject()
-            .put("freeDailyAiLimit", config.freeDailyAiLimit)
-            .put("freeDailyLessonGeneratorLimit", config.freeDailyLessonGeneratorLimit)
-            .put("adsEnabledForFree", config.adsEnabledForFree)
-            .put("monthlyPriceDisplay", config.monthlyPriceDisplay)
-            .put("yearlyPriceDisplay", config.yearlyPriceDisplay)
             .put("maintenanceMode", config.maintenanceMode)
             .put("maintenanceMessage", config.maintenanceMessage)
             .put("tutorEnabled", config.tutorEnabled)
@@ -409,11 +404,6 @@ class FirestoreCacheManager(
         return runCatching {
             val o = JSONObject(raw)
             AppConfig(
-                freeDailyAiLimit = o.optLong("freeDailyAiLimit", 15L),
-                freeDailyLessonGeneratorLimit = o.optLong("freeDailyLessonGeneratorLimit", 5L),
-                adsEnabledForFree = o.optBoolean("adsEnabledForFree", true),
-                monthlyPriceDisplay = o.optString("monthlyPriceDisplay", "$7.99/month"),
-                yearlyPriceDisplay = o.optString("yearlyPriceDisplay", "$59.99/year"),
                 maintenanceMode = o.optBoolean("maintenanceMode", false),
                 maintenanceMessage = o.optString("maintenanceMessage"),
                 tutorEnabled = o.optBoolean("tutorEnabled", true),
@@ -437,6 +427,11 @@ class FirestoreCacheManager(
     }
 
     fun saveSubscriptionPlans(items: List<SubscriptionPlan>) {
+        // Never cache an empty catalog for 30 min so newly seeded plans appear immediately.
+        if (items.isEmpty()) {
+            invalidate(KEY_SUBSCRIPTION_PLANS)
+            return
+        }
         // Only public display metadata (price/name/benefits); never entitlements or payment details.
         put(KEY_SUBSCRIPTION_PLANS, items, CATALOG_TTL_MS)
         val arr = JSONArray()
@@ -525,17 +520,30 @@ class FirestoreCacheManager(
             sharedInstance?.clearAll()
         }
 
+        val PAID_OR_TRIAL_TIERS = setOf(
+            "TRIAL_1DAY",
+            "PREMIUM_WEEKLY",
+            "PREMIUM_MONTHLY",
+            "PREMIUM_YEARLY"
+        )
+
+        fun isPaidOrTrialTier(tier: String?): Boolean {
+            return tier != null && tier.uppercase() in PAID_OR_TRIAL_TIERS
+        }
+
         /**
-         * Authoritative client-side expiry guard. Even if stale cached state claims
-         * `activeFlag == true`, expired timestamps always evaluate to `false`.
+         * Authoritative client-side expiry & tier guard. Even if stale cached state claims
+         * `activeFlag == true`, expired timestamps or non-paid/legacy FREE tiers evaluate to `false`.
          */
         fun isSubscriptionStillValid(
             activeFlag: Boolean,
             expiresAtMs: Long?,
-            nowMs: Long = System.currentTimeMillis()
+            nowMs: Long = System.currentTimeMillis(),
+            tier: String? = null
         ): Boolean {
             if (!activeFlag) return false
-            return expiresAtMs == null || expiresAtMs > nowMs
+            if (tier != null && !isPaidOrTrialTier(tier)) return false
+            return expiresAtMs != null && expiresAtMs > nowMs
         }
 
         /**

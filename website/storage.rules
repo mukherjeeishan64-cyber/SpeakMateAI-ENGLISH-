@@ -5,30 +5,47 @@ service firebase.storage {
 
     function isAdmin() {
       return request.auth != null
+        && 'email_verified' in request.auth.token
         && request.auth.token.email_verified == true
+        && 'email' in request.auth.token
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == 'ishanmukherjee60@gmail.com';
+    }
+
+    function isSafeFileName(fileName) {
+      return fileName is string
+        && fileName.size() >= 1
+        && fileName.size() <= 160
+        && fileName.matches('^[a-zA-Z0-9][a-zA-Z0-9._-]*$')
+        && !fileName.matches('.*\\.[sS][vV][gG](\\..*)?$')
+        && !fileName.matches('.*\\.[sS][vV][gG][zZ](\\..*)?$');
+    }
+
+    function isSafeRasterImage(fileName, maxBytes) {
+      return isSafeFileName(fileName)
+        && request.resource != null
+        && request.resource.size > 0
+        && request.resource.size <= maxBytes
+        && 'contentType' in request.resource
+        && request.resource.contentType is string
         && (
-          request.auth.token.email == 'ishanmukherjee60@gmail.com'
-          || request.auth.token.admin == true
+          (fileName.matches('.*\\.[pP][nN][gG]$') && request.resource.contentType == 'image/png')
+          || (fileName.matches('.*\\.[jJ][pP][eE]?[gG]$') && request.resource.contentType == 'image/jpeg')
+          || (fileName.matches('.*\\.[wW][eE][bB][pP]$') && request.resource.contentType == 'image/webp')
         );
     }
 
-    // Public app logo / branding uploads (images <= 5 MB)
+    // Public app logo / branding uploads (safe raster images only: PNG/JPEG/WebP <= 5 MB; SVG disallowed)
     match /website_branding/{fileName} {
       allow read: if true;
-      allow create, update: if isAdmin()
-        && request.resource.size > 0
-        && request.resource.size <= 5 * 1024 * 1024
-        && request.resource.contentType.matches('^image/(png|jpeg|jpg|webp|svg\\+xml)$');
+      allow create, update: if isAdmin() && isSafeRasterImage(fileName, 5 * 1024 * 1024);
       allow delete: if isAdmin();
     }
 
-    // Public screenshot gallery uploads (images <= 10 MB)
+    // Public screenshot gallery uploads (safe raster images only: PNG/JPEG/WebP <= 10 MB; SVG disallowed)
     match /website_screenshots/{fileName} {
       allow read: if true;
-      allow create, update: if isAdmin()
-        && request.resource.size > 0
-        && request.resource.size <= 10 * 1024 * 1024
-        && request.resource.contentType.matches('^image/(png|jpeg|jpg|webp)$');
+      allow create, update: if isAdmin() && isSafeRasterImage(fileName, 10 * 1024 * 1024);
       allow delete: if isAdmin();
     }
 
@@ -36,9 +53,13 @@ service firebase.storage {
     match /website_releases/{fileName} {
       allow read: if true;
       allow create, update: if isAdmin()
-        && fileName.matches('.*\\.apk$')
+        && isSafeFileName(fileName)
+        && fileName.matches('.*\\.[aA][pP][kK]$')
+        && request.resource != null
         && request.resource.size > 0
         && request.resource.size <= 250 * 1024 * 1024
+        && 'contentType' in request.resource
+        && request.resource.contentType is string
         && (
           request.resource.contentType == 'application/vnd.android.package-archive'
           || request.resource.contentType == 'application/octet-stream'

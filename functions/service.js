@@ -1,7 +1,13 @@
+import crypto from "node:crypto";
 import {
+  INACTIVE_TIER,
+  TRIAL_TIER,
+  VALID_TIERS,
   buildDefaultPlans,
   canChangePlanAvailability,
   computeStackedExpiry,
+  evaluateTrialEligibility,
+  isPaidOrTrialTier,
   isSubscriptionCurrentlyActive,
   normalizeFamGatewayStatus,
   safeString,
@@ -29,15 +35,122 @@ export function createPaymentService({
   getApiKey = () => String(process.env.FAMGATEWAY_API_KEY || "").trim() || null,
   getWebhookUrl,
   getAllowedOrigins,
+  allowLocalhostCors = () => {
+    if (String(process.env.ALLOW_LOCALHOST_CORS || "").trim().toLowerCase() === "true") return true;
+    const ctx = String(process.env.CONTEXT || "").trim().toLowerCase();
+    return ctx === "dev" || ctx === "deploy-preview" || ctx === "branch-deploy";
+  },
   primaryAdminEmail = "ishanmukherjee60@gmail.com",
+  getTrialCutoffMs = () => null,
   nowMs = () => Date.now(),
   logWarn = console.warn,
   logError = console.error
 }) {
+  const TRIAL_LOCK_MS = 10 * 60 * 1000;
+
+  function trialIneligibilityMessage(reason) {
+    if (reason === "trial_already_used") {
+      return "You have already used your one-time ₹1 One-Day Trial. Please choose a Weekly, Monthly, or Yearly Premium plan.";
+    }
+    if (reason === "existing_paid_history") {
+      return "The ₹1 One-Day Trial is only available to new learners with no prior paid plans.";
+    }
+    if (reason === "not_new_account") {
+      return "The ₹1 One-Day Trial is available only for newly registered accounts.";
+    }
+    return "Your account is not eligible for the ₹1 One-Day Trial.";
+  }
+
+  function planNameForTier(tier) {
+    if (tier === TRIAL_TIER) return "One-Day Trial";
+    if (tier === "PREMIUM_WEEKLY") return "Weekly Premium";
+    if (tier === "PREMIUM_MONTHLY") return "Monthly Premium";
+    if (tier === "PREMIUM_YEARLY") return "Yearly Premium";
+    return "No Active Plan";
+  }
+
+  async function resolveAuthCreatedAtMs(uid) {
+    if (typeof auth?.getUser !== "function") return null;
+    try {
+      const userRecord = await auth.getUser(uid);
+      const raw = userRecord?.metadata?.creationTime;
+      if (!raw) return null;
+      const ms = Date.parse(raw);
+      return Number.isFinite(ms) ? ms : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async function checkTrialEligibilityForUid(uid) {
+    const cutoffRaw = getTrialCutoffMs();
+    const cutoffMs = typeof cutoffRaw === "number" && Number.isFinite(cutoffRaw) ? cutoffRaw : null;
+
+    const [claimSnap, subSnap, paidOrdersSnap, paidTxnsSnap, authCreatedAtMs] = await Promise.all([
+      db.collection("trial_claims").doc(uid).get(),
+      db.collection("subscriptions").doc(uid).get(),
+      db.collection("payment_orders").where("uid", "==", uid).where("status", "==", "PAID").limit(1).get(),
+      db.collection("payment_transactions").where("uid", "==", uid).where("status", "==", "PAID").limit(1).get(),
+      cutoffMs !== null ? resolveAuthCreatedAtMs(uid) : Promise.resolve(null)
+    ]);
+
+    const verdict = evaluateTrialEligibility({
+      authCreatedAtMs,
+      cutoffMs,
+      hasTrialClaim: claimSnap.exists,
+      hasPriorPaidOrder: !paidOrdersSnap.empty,
+      hasPriorTransaction: !paidTxnsSnap.empty,
+      hasPriorSubscription: subSnap.exists
+    });
+
+    return {
+      ...verdict,
+      trialUsed: claimSnap.exists
+    };
+  }
+
+  async function releaseTrialLockIfOwned(uid, orderId = null, nonce = null) {
+    if (!uid) return;
+    const lockRef = db.collection("pending_trial_locks").doc(uid);
+    try {
+      await db.runTransaction(async (tx) => {
+        const snap = await tx.get(lockRef);
+        if (!snap.exists) return;
+        const lock = snap.data();
+        const ownsByNonce = Boolean(nonce && lock.nonce === nonce);
+        const ownsByOrder = Boolean(orderId && lock.orderId === orderId);
+        const ownsLegacyUnbound = !nonce && !orderId && !lock.orderId;
+        if (ownsByNonce || ownsByOrder || ownsLegacyUnbound) {
+          tx.delete(lockRef);
+        }
+      });
+    } catch (err) {
+      logWarn("Could not release trial lock", { message: err?.message });
+    }
+  }
+
+  async function releasePlanLockIfOwned(uid, planId, orderId = null, nonce = null) {
+    if (!uid || !planId) return;
+    const lockRef = db.collection("pending_plan_locks").doc(`${uid}_${planId}`);
+    try {
+      await db.runTransaction(async (tx) => {
+        const snap = await tx.get(lockRef);
+        if (!snap.exists) return;
+        const lock = snap.data();
+        const ownsByNonce = Boolean(nonce && lock.nonce === nonce);
+        const ownsByOrder = Boolean(orderId && lock.orderId === orderId);
+        if (ownsByNonce || ownsByOrder) {
+          tx.delete(lockRef);
+        }
+      });
+    } catch (err) {
+      logWarn("Could not release plan lock", { message: err?.message });
+    }
+  }
   function applyCors(req, res) {
     const origin = req.headers?.origin;
     const allowed = getAllowedOrigins();
-    if (origin && (allowed.has(origin) || origin.startsWith("http://localhost:"))) {
+    if (origin && (allowed.has(origin) || (allowLocalhostCors() && origin.startsWith("http://localhost:")))) {
       res.set("Access-Control-Allow-Origin", origin);
     }
     res.set("Vary", "Origin");
@@ -64,31 +177,38 @@ export function createPaymentService({
       throw err;
     }
     try {
-      return await auth.verifyIdToken(token);
-    } catch {
-      const err = new Error("Invalid or expired authentication token.");
+      return await auth.verifyIdToken(token, true);
+    } catch (verifyErr) {
+      const code = String(verifyErr?.code || "");
+      const err = new Error(
+        code === "auth/id-token-revoked" || code === "auth/user-disabled"
+          ? "Your session is no longer active. Please sign in again."
+          : "Your session has expired. Please sign in again."
+      );
       err.status = 401;
       throw err;
     }
   }
 
-  async function isAdminDecodedToken(decoded) {
+  function isPrimaryAdminDecodedToken(decoded) {
     if (!decoded) return false;
-    if (
+    return (
       decoded.email_verified === true &&
-      String(decoded.email || "").toLowerCase() === primaryAdminEmail.toLowerCase()
-    ) {
-      return true;
-    }
+      String(decoded.email || "").trim().toLowerCase() === primaryAdminEmail.trim().toLowerCase()
+    );
+  }
+
+  async function isAdminOrStaffDecodedToken(decoded) {
+    if (isPrimaryAdminDecodedToken(decoded)) return true;
+    if (!decoded?.uid) return false;
     const staffSnap = await db.collection("admins").doc(decoded.uid).get();
     return staffSnap.exists;
   }
 
-  async function requireAdmin(req) {
+  async function requirePrimaryAdmin(req) {
     const decoded = await requireAuth(req);
-    const ok = await isAdminDecodedToken(decoded);
-    if (!ok) {
-      const err = new Error("Administrator permission required.");
+    if (!isPrimaryAdminDecodedToken(decoded)) {
+      const err = new Error("Primary Administrator permission is required for this operation.");
       err.status = 403;
       throw err;
     }
@@ -186,9 +306,55 @@ export function createPaymentService({
         return { status: "duplicate_utr" };
       }
 
+      const isTrial = order.tier === TRIAL_TIER;
       const userRef = db.collection("users").doc(order.uid);
       const subRef = db.collection("subscriptions").doc(order.uid);
-      const [userSnap, subSnap] = await Promise.all([tx.get(userRef), tx.get(subRef)]);
+      const claimRef = db.collection("trial_claims").doc(order.uid);
+      const lockRef = isTrial
+        ? db.collection("pending_trial_locks").doc(order.uid)
+        : (order.planId ? db.collection("pending_plan_locks").doc(`${order.uid}_${order.planId}`) : null);
+
+      const reads = [tx.get(userRef), tx.get(subRef)];
+      if (isTrial) {
+        reads.push(tx.get(claimRef));
+      }
+      if (lockRef) {
+        reads.push(tx.get(lockRef));
+      }
+      const results = await Promise.all(reads);
+      const userSnap = results[0];
+      const subSnap = results[1];
+      let idx = 2;
+      const claimSnap = isTrial ? results[idx++] : null;
+      const lockSnap = lockRef ? results[idx++] : null;
+
+      if (isTrial && claimSnap?.exists) {
+        tx.set(db.collection("payment_security_events").doc(), {
+          type: "DUPLICATE_TRIAL_PAYMENT_BLOCKED",
+          orderId,
+          uid: order.uid,
+          existingOrderId: claimSnap.data().orderId || "",
+          utr: cleanUtr,
+          source,
+          createdAt: serverTimestamp()
+        });
+        tx.update(orderRef, {
+          status: "FAILED",
+          failureReason: "DUPLICATE_TRIAL_PAYMENT_BLOCKED",
+          paidAmountInr: amountCheck.paidAmountInr,
+          utr: cleanUtr,
+          gatewayTransactionId: safeString(gatewayTxnId, 100),
+          senderName: safeString(senderName, 80),
+          paymentTime: safeString(paymentTime, 60),
+          verifiedSource: source,
+          verifiedAt: serverTimestamp(),
+          updatedAt: serverTimestamp()
+        });
+        if (lockSnap?.exists && lockSnap.data().orderId === orderId) {
+          tx.delete(lockRef);
+        }
+        return { status: "trial_already_used" };
+      }
 
       const now = nowMs();
       const existingExpiryMs =
@@ -198,7 +364,10 @@ export function createPaymentService({
             ? userSnap.data().subscriptionExpiresAt.toMillis()
             : 0);
 
-      const newExpiryMs = computeStackedExpiry(existingExpiryMs, order.durationDays, now);
+      // Trials never stack onto an existing active subscription; regular Premium stacks.
+      const newExpiryMs = isTrial
+        ? computeStackedExpiry(0, 1, now)
+        : computeStackedExpiry(existingExpiryMs, order.durationDays, now);
       const newExpiryTs = fromMillis(newExpiryMs);
 
       tx.update(orderRef, {
@@ -242,6 +411,24 @@ export function createPaymentService({
         },
         { merge: true }
       );
+
+      if (isTrial) {
+        tx.set(claimRef, {
+          uid: order.uid,
+          orderId,
+          planId: order.planId,
+          tier: TRIAL_TIER,
+          amountInr: order.amountInr,
+          payableAmountInr: amountCheck.expectedPayableInr,
+          paidAmountInr: amountCheck.paidAmountInr,
+          utr: cleanUtr,
+          verifiedSource: source,
+          claimedAt: serverTimestamp()
+        });
+      }
+      if (lockRef && lockSnap?.exists && (!lockSnap.data().orderId || lockSnap.data().orderId === orderId)) {
+        tx.delete(lockRef);
+      }
 
       tx.set(
         subRef,
@@ -346,6 +533,179 @@ export function createPaymentService({
         throw err;
       }
 
+      const isTrial = plan.tier === TRIAL_TIER;
+      const now = nowMs();
+      const lockNonce = crypto.randomUUID();
+      const lockRef = isTrial
+        ? db.collection("pending_trial_locks").doc(decoded.uid)
+        : db.collection("pending_plan_locks").doc(`${decoded.uid}_${plan.planId}`);
+
+      if (isTrial) {
+        const cutoffRaw = getTrialCutoffMs();
+        if (cutoffRaw !== null && cutoffRaw !== undefined && (typeof cutoffRaw !== "number" || !Number.isFinite(cutoffRaw))) {
+          const err = new Error("Trial eligibility configuration is invalid.");
+          err.status = 503;
+          throw err;
+        }
+        const cutoffMs = typeof cutoffRaw === "number" ? cutoffRaw : null;
+        const authCreatedAtMs = cutoffMs !== null ? await resolveAuthCreatedAtMs(decoded.uid) : null;
+
+        // Re-check ALL eligibility records and acquire a nonce-owned lock inside ONE transaction
+        // so concurrent payments or double-taps can never race into duplicate trial orders.
+        // Eligibility is still NOT permanently consumed until payment is verified as PAID.
+        const claimRef = db.collection("trial_claims").doc(decoded.uid);
+        const subRef = db.collection("subscriptions").doc(decoded.uid);
+        const paidOrdersQuery = db
+          .collection("payment_orders")
+          .where("uid", "==", decoded.uid)
+          .where("status", "==", "PAID")
+          .limit(1);
+        const paidTxnsQuery = db
+          .collection("payment_transactions")
+          .where("uid", "==", decoded.uid)
+          .where("status", "==", "PAID")
+          .limit(1);
+
+        await db.runTransaction(async (tx) => {
+          const [claimSnap, lockSnap, subSnap, paidOrdersSnap, paidTxnsSnap] = await Promise.all([
+            tx.get(claimRef),
+            tx.get(lockRef),
+            tx.get(subRef),
+            tx.get(paidOrdersQuery),
+            tx.get(paidTxnsQuery)
+          ]);
+
+          const verdict = evaluateTrialEligibility({
+            authCreatedAtMs,
+            cutoffMs,
+            hasTrialClaim: claimSnap.exists,
+            hasPriorPaidOrder: !paidOrdersSnap.empty,
+            hasPriorTransaction: !paidTxnsSnap.empty,
+            hasPriorSubscription: subSnap.exists
+          });
+          if (!verdict.eligible) {
+            const err = new Error(trialIneligibilityMessage(verdict.reason));
+            err.status = 403;
+            throw err;
+          }
+
+          if (lockSnap.exists) {
+            const lock = lockSnap.data();
+            const lockExpiresMs =
+              lock.expiresAt && isTimestamp(lock.expiresAt)
+                ? lock.expiresAt.toMillis()
+                : Number(lock.expiresAtMs || 0);
+            if (lockExpiresMs > now) {
+              if (lock.orderId) {
+                const lockedOrderSnap = await tx.get(db.collection("payment_orders").doc(lock.orderId));
+                if (!lockedOrderSnap.exists) {
+                  const err = new Error("A trial payment session is still synchronizing. Please wait a moment and try again.");
+                  err.status = 409;
+                  throw err;
+                }
+                const lockedStatus = lockedOrderSnap.data().status;
+                if (lockedStatus === "PAID") {
+                  const err = new Error(trialIneligibilityMessage("trial_already_used"));
+                  err.status = 403;
+                  throw err;
+                }
+                if (lockedStatus === "PENDING") {
+                  const err = new Error(`You already have a pending ₹1 Trial order (${lock.orderId}). Complete payment or wait until it expires.`);
+                  err.status = 409;
+                  throw err;
+                }
+                // EXPIRED or FAILED -> allowed to retry!
+              } else {
+                const err = new Error("A trial payment session is already being created. Please wait a moment and try again.");
+                err.status = 409;
+                throw err;
+              }
+            }
+          }
+          tx.set(lockRef, {
+            uid: decoded.uid,
+            planId: plan.planId,
+            nonce: lockNonce,
+            orderId: "",
+            status: "CREATING",
+            expiresAtMs: now + TRIAL_LOCK_MS,
+            expiresAt: fromMillis(now + TRIAL_LOCK_MS),
+            updatedAt: serverTimestamp()
+          });
+        });
+      } else {
+        // Atomically acquire a per-user/per-plan lock so simultaneous double-taps cannot create duplicate pending orders.
+        const pendingQuery = db
+          .collection("payment_orders")
+          .where("uid", "==", decoded.uid)
+          .where("planId", "==", plan.planId)
+          .where("status", "==", "PENDING")
+          .limit(50);
+
+        await db.runTransaction(async (tx) => {
+          const [lockSnap, pendingSnap] = await Promise.all([
+            tx.get(lockRef),
+            tx.get(pendingQuery)
+          ]);
+
+          const activePending = pendingSnap.docs.find((d) => {
+            const exp = d.data().expiresAt;
+            return exp && isTimestamp(exp) && exp.toMillis() > now;
+          });
+          if (activePending) {
+            const err = new Error(`You already have a pending payment order (${activePending.id}) for ${plan.name}. Complete or verify it before creating another.`);
+            err.status = 409;
+            throw err;
+          }
+
+          if (lockSnap.exists) {
+            const lock = lockSnap.data();
+            const lockExpiresMs =
+              lock.expiresAt && isTimestamp(lock.expiresAt)
+                ? lock.expiresAt.toMillis()
+                : Number(lock.expiresAtMs || 0);
+            if (lockExpiresMs > now) {
+              if (lock.orderId) {
+                const lockedOrderSnap = await tx.get(db.collection("payment_orders").doc(lock.orderId));
+                if (!lockedOrderSnap.exists) {
+                  const err = new Error(`A payment session for ${plan.name} is still synchronizing. Please wait a moment and try again.`);
+                  err.status = 409;
+                  throw err;
+                }
+                if (lockedOrderSnap.data().status === "PENDING") {
+                  const err = new Error(`You already have a pending payment order (${lock.orderId}) for ${plan.name}. Complete or verify it before creating another.`);
+                  err.status = 409;
+                  throw err;
+                }
+              } else {
+                const err = new Error(`A payment session for ${plan.name} is already being created. Please wait a moment and try again.`);
+                err.status = 409;
+                throw err;
+              }
+            }
+          }
+
+          tx.set(lockRef, {
+            uid: decoded.uid,
+            planId: plan.planId,
+            nonce: lockNonce,
+            orderId: "",
+            status: "CREATING",
+            expiresAtMs: now + TRIAL_LOCK_MS,
+            expiresAt: fromMillis(now + TRIAL_LOCK_MS),
+            updatedAt: serverTimestamp()
+          });
+        });
+      }
+
+      const releaseLock = async () => {
+        if (isTrial) {
+          await releaseTrialLockIfOwned(decoded.uid, null, lockNonce);
+        } else {
+          await releasePlanLockIfOwned(decoded.uid, plan.planId, null, lockNonce);
+        }
+      };
+
       const userSnap = await db.collection("users").doc(decoded.uid).get();
       const customerName = safeString(
         userSnap.exists ? userSnap.data().username : (decoded.name || "SpeakMate Learner"),
@@ -353,22 +713,29 @@ export function createPaymentService({
       );
       const customerEmail = safeString(decoded.email || "", 120);
 
-      const fgRes = await fetchFamGatewayJson(`${FAMGATEWAY_BASE_URL}/api/create-order`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Api-Key": apiKey
-        },
-        body: JSON.stringify({
-          amount: Number(plan.priceInr),
-          customer_name: customerName,
-          customer_email: customerEmail || undefined,
-          webhook_url: getWebhookUrl()
-        })
-      });
+      let fgRes;
+      try {
+        fgRes = await fetchFamGatewayJson(`${FAMGATEWAY_BASE_URL}/api/create-order`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Api-Key": apiKey
+          },
+          body: JSON.stringify({
+            amount: Number(plan.priceInr),
+            customer_name: customerName,
+            customer_email: customerEmail || undefined,
+            webhook_url: getWebhookUrl()
+          })
+        });
+      } catch (networkErr) {
+        await releaseLock();
+        throw networkErr;
+      }
 
       const data = fgRes.json?.data;
       if (!fgRes.ok || fgRes.json?.status !== "success" || !data?.order_id) {
+        await releaseLock();
         logWarn("FamGateway create-order failed", { status: fgRes.status });
         const err = new Error("Could not create UPI payment session. Please try again.");
         err.status = 502;
@@ -378,6 +745,7 @@ export function createPaymentService({
       const orderId = safeString(data.order_id, 64);
       const payableCheck = validatePayableIncrement(plan.priceInr, data.payable_amount);
       if (!payableCheck.valid) {
+        await releaseLock();
         logWarn("FamGateway returned invalid payable_amount", {
           reason: payableCheck.reason,
           baseInr: Number(plan.priceInr)
@@ -387,30 +755,66 @@ export function createPaymentService({
         throw err;
       }
 
-      const expiresAtMs = nowMs() + 10 * 60 * 1000;
+      const expiresAtMs = now + TRIAL_LOCK_MS;
 
-      await db.collection("payment_orders").doc(orderId).set({
-        orderId,
-        uid: decoded.uid,
-        planId: plan.planId,
-        planName: plan.name,
-        tier: plan.tier,
-        amountInr: Number(plan.priceInr),
-        payableAmountInr: payableCheck.payableAmountInr,
-        payableOffsetPaise: payableCheck.offsetPaise,
-        durationDays: Number(plan.durationDays),
-        fairUseDailyAiLimit: Number(plan.fairUseDailyAiLimit || 200),
-        status: "PENDING",
-        qrUrl: safeString(data.qr_url, 500),
-        checkoutUrl: safeString(data.checkout_url, 500),
-        upiId: safeString(data.upi_id, 120),
-        upiIntent: safeString(data.upi_intent, 600),
-        createdAtIst: safeString(data.created_at_ist, 40),
-        expiresAtIst: safeString(data.expires_at_ist, 40),
-        expiresAt: fromMillis(expiresAtMs),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp()
+      const lockResult = await db.runTransaction(async (tx) => {
+        const currentLockSnap = await tx.get(lockRef);
+        const lockOwned =
+          currentLockSnap.exists && currentLockSnap.data().nonce === lockNonce;
+
+        if (!lockOwned) {
+          tx.set(db.collection("payment_security_events").doc(), {
+            type: "STALE_LOCK_ORDER_DROPPED",
+            orderId,
+            uid: decoded.uid,
+            planId: plan.planId,
+            tier: plan.tier,
+            createdAt: serverTimestamp()
+          });
+          return { committed: false };
+        }
+
+        tx.set(db.collection("payment_orders").doc(orderId), {
+          orderId,
+          uid: decoded.uid,
+          planId: plan.planId,
+          planName: plan.name,
+          tier: plan.tier,
+          amountInr: Number(plan.priceInr),
+          payableAmountInr: payableCheck.payableAmountInr,
+          payableOffsetPaise: payableCheck.offsetPaise,
+          durationDays: Number(plan.durationDays),
+          fairUseDailyAiLimit: Number(plan.fairUseDailyAiLimit || 200),
+          status: "PENDING",
+          qrUrl: safeString(data.qr_url, 500),
+          checkoutUrl: safeString(data.checkout_url, 500),
+          upiId: safeString(data.upi_id, 120),
+          upiIntent: safeString(data.upi_intent, 600),
+          createdAtIst: safeString(data.created_at_ist, 40),
+          expiresAtIst: safeString(data.expires_at_ist, 40),
+          expiresAt: fromMillis(expiresAtMs),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp()
+        });
+
+        tx.set(lockRef, {
+          uid: decoded.uid,
+          planId: plan.planId,
+          nonce: lockNonce,
+          orderId,
+          status: "PENDING",
+          expiresAtMs,
+          expiresAt: fromMillis(expiresAtMs),
+          updatedAt: serverTimestamp()
+        });
+        return { committed: true };
       });
+
+      if (!lockResult.committed) {
+        const err = new Error("Your payment session expired while creating the order. Please try again.");
+        err.status = 409;
+        throw err;
+      }
 
       res.status(200).json({
         ok: true,
@@ -458,7 +862,7 @@ export function createPaymentService({
         throw err;
       }
       const order = orderSnap.data();
-      const admin = await isAdminDecodedToken(decoded);
+      const admin = await isAdminOrStaffDecodedToken(decoded);
       if (order.uid !== decoded.uid && !admin) {
         const err = new Error("You do not have permission to verify this order.");
         err.status = 403;
@@ -532,7 +936,9 @@ export function createPaymentService({
           status: "FAILED",
           error: result.status === "amount_mismatch"
             ? "Payment amount did not match order amount. Contact support."
-            : "Duplicate transaction detected. Contact support."
+            : result.status === "trial_already_used"
+              ? "This account has already used its one-time ₹1 Trial. Contact support with your Order ID."
+              : "Duplicate transaction detected. Contact support."
         });
         return;
       }
@@ -542,6 +948,11 @@ export function createPaymentService({
           status: normalized,
           updatedAt: serverTimestamp()
         });
+        if (order.tier === TRIAL_TIER) {
+          await releaseTrialLockIfOwned(order.uid, orderId);
+        } else if (order.planId) {
+          await releasePlanLockIfOwned(order.uid, order.planId, orderId);
+        }
       }
 
       res.status(200).json({
@@ -601,7 +1012,11 @@ export function createPaymentService({
         res.status(404).json({ status: "order_not_found" });
         return;
       }
-      if (result.status === "amount_mismatch" || result.status === "duplicate_utr") {
+      if (
+        result.status === "amount_mismatch" ||
+        result.status === "duplicate_utr" ||
+        result.status === "trial_already_used"
+      ) {
         res.status(409).json({ status: result.status });
         return;
       }
@@ -615,6 +1030,10 @@ export function createPaymentService({
 
   async function handleCheckMySubscription(req, res) {
     if (applyCors(req, res)) return;
+    if (req.method !== "GET" && req.method !== "POST") {
+      res.status(405).json({ ok: false, error: "Method not allowed." });
+      return;
+    }
     try {
       const decoded = await requireAuth(req);
       const userRef = db.collection("users").doc(decoded.uid);
@@ -633,17 +1052,19 @@ export function createPaymentService({
               ? user.subscriptionExpiresAt.toMillis()
               : null);
 
+        const candidateTier = sub?.tier || user?.subscriptionTier || INACTIVE_TIER;
         const active = isSubscriptionCurrentlyActive(
           Boolean(sub?.active ?? user?.premiumActive),
           expiresAtMs,
-          now
+          now,
+          candidateTier
         );
 
         if (!active && (user?.premiumActive === true || sub?.active === true)) {
           if (userSnap.exists) {
             tx.update(userRef, {
               premiumActive: false,
-              subscriptionTier: "FREE",
+              subscriptionTier: INACTIVE_TIER,
               activePlanId: "",
               updatedAt: serverTimestamp()
             });
@@ -659,13 +1080,21 @@ export function createPaymentService({
 
         return {
           premiumActive: active,
-          subscriptionTier: active ? (sub?.tier || user?.subscriptionTier || "FREE") : "FREE",
+          subscriptionTier: active && isPaidOrTrialTier(candidateTier) ? candidateTier : INACTIVE_TIER,
           planId: active ? (sub?.planId || user?.activePlanId || "") : "",
           expiresAtMs
         };
       });
 
-      res.status(200).json({ ok: true, ...result });
+      const trialEligibility = await checkTrialEligibilityForUid(decoded.uid);
+
+      res.status(200).json({
+        ok: true,
+        ...result,
+        trialEligible: trialEligibility.eligible,
+        trialUsed: trialEligibility.trialUsed,
+        trialIneligibilityReason: trialEligibility.reason || ""
+      });
     } catch (err) {
       sendError(res, err);
     }
@@ -678,7 +1107,7 @@ export function createPaymentService({
       return;
     }
     try {
-      const decoded = await requireAdmin(req);
+      const decoded = await requirePrimaryAdmin(req);
       const action = safeString(req.body?.action, 20).toLowerCase();
       const plansCol = db.collection("subscription_plans");
 
@@ -803,21 +1232,26 @@ export function createPaymentService({
       return;
     }
     try {
-      const decoded = await requireAdmin(req);
+      const decoded = await requirePrimaryAdmin(req);
       const targetUid = safeString(req.body?.targetUid, 128);
       const tier = safeString(req.body?.tier, 32).toUpperCase();
       const durationDays = Math.max(0, Math.min(3660, Math.floor(Number(req.body?.durationDays) || 0)));
 
-      if (!targetUid || !["FREE", "PREMIUM_WEEKLY", "PREMIUM_MONTHLY", "PREMIUM_YEARLY"].includes(tier)) {
-        const err = new Error("Valid targetUid and tier are required.");
+      if (!targetUid || !VALID_TIERS.has(tier)) {
+        const err = new Error("Valid targetUid and tier (NONE, TRIAL_1DAY, PREMIUM_WEEKLY, PREMIUM_MONTHLY, or PREMIUM_YEARLY) are required.");
         err.status = 400;
         throw err;
       }
 
-      const active = tier !== "FREE";
+      const active = tier !== INACTIVE_TIER;
       const defaultDays =
-        tier === "PREMIUM_WEEKLY" ? 7 : tier === "PREMIUM_YEARLY" ? 365 : tier === "PREMIUM_MONTHLY" ? 30 : 0;
+        tier === TRIAL_TIER ? 1
+          : tier === "PREMIUM_WEEKLY" ? 7
+            : tier === "PREMIUM_YEARLY" ? 365
+              : tier === "PREMIUM_MONTHLY" ? 30 : 0;
       const daysToApply = durationDays > 0 ? durationDays : defaultDays;
+      const planId = !active ? "" : (tier === TRIAL_TIER ? "trial_1day" : tier.replace("PREMIUM_", "").toLowerCase());
+      const planName = planNameForTier(tier);
       const now = nowMs();
       const newExpiryTs = active
         ? fromMillis(now + daysToApply * 24 * 60 * 60 * 1000)
@@ -836,7 +1270,7 @@ export function createPaymentService({
           premiumActive: active,
           subscriptionTier: tier,
           subscriptionExpiresAt: active ? newExpiryTs : null,
-          activePlanId: active ? tier.replace("PREMIUM_", "").toLowerCase() : "",
+          activePlanId: planId,
           updatedAt: serverTimestamp()
         });
         tx.set(
@@ -844,8 +1278,8 @@ export function createPaymentService({
           {
             userId: targetUid,
             tier,
-            planId: active ? tier.replace("PREMIUM_", "").toLowerCase() : "",
-            planName: active ? tier.replace("_", " ") : "Free",
+            planId,
+            planName,
             status: active ? "ACTIVE" : "REVOKED",
             active,
             expiresAt: newExpiryTs,
@@ -869,7 +1303,7 @@ export function createPaymentService({
       return;
     }
     try {
-      const decoded = await requireAdmin(req);
+      const decoded = await requirePrimaryAdmin(req);
       const transactionId = safeString(req.body?.transactionId, 120);
       const refundStatus = safeString(req.body?.refundStatus, 30).toUpperCase();
       const refundNote = safeString(req.body?.refundNote, 300);
@@ -921,7 +1355,7 @@ export function createPaymentService({
           db.collection("users").doc(doc.id),
           {
             premiumActive: false,
-            subscriptionTier: "FREE",
+            subscriptionTier: INACTIVE_TIER,
             activePlanId: "",
             updatedAt: serverTimestamp()
           },
@@ -940,13 +1374,27 @@ export function createPaymentService({
 
     if (!staleOrders.empty) {
       const batch = db.batch();
+      const trialOrdersToRelease = [];
+      const planOrdersToRelease = [];
       for (const doc of staleOrders.docs) {
+        const order = doc.data();
         batch.update(doc.ref, {
           status: "EXPIRED",
           updatedAt: serverTimestamp()
         });
+        if (order.tier === TRIAL_TIER && order.uid) {
+          trialOrdersToRelease.push({ uid: order.uid, orderId: doc.id });
+        } else if (order.uid && order.planId) {
+          planOrdersToRelease.push({ uid: order.uid, planId: order.planId, orderId: doc.id });
+        }
       }
       await batch.commit();
+      for (const item of trialOrdersToRelease) {
+        await releaseTrialLockIfOwned(item.uid, item.orderId);
+      }
+      for (const item of planOrdersToRelease) {
+        await releasePlanLockIfOwned(item.uid, item.planId, item.orderId);
+      }
     }
 
     return {

@@ -1,54 +1,27 @@
 package com.example.ai
 
+import android.util.Base64
 import android.util.Log
-import com.example.core.formatFirebaseAiError
-import com.example.core.isAppCheckTokenFailure
-import com.google.firebase.Firebase
-import com.google.firebase.ai.GenerativeModel
-import com.google.firebase.ai.ai
-import com.google.firebase.ai.type.Content
-import com.google.firebase.ai.type.PublicPreviewAPI
-import com.google.firebase.ai.type.QuotaExceededException
-import com.google.firebase.ai.type.RequestTimeoutException
-import com.google.firebase.ai.type.ResponseModality
-import com.google.firebase.ai.type.Schema
-import com.google.firebase.ai.type.ServerException
-import com.google.firebase.ai.type.SpeechConfig
-import com.google.firebase.ai.type.ThinkingLevel
-import com.google.firebase.ai.type.Voice
-import com.google.firebase.ai.type.content
-import com.google.firebase.ai.type.generationConfig
-import com.google.firebase.ai.type.thinkingConfig
+import com.example.data.remote.FamGatewayApiClient
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.withTimeout
+import org.json.JSONArray
 import org.json.JSONObject
-import java.util.concurrent.ConcurrentHashMap
 
 private const val TAG = "SpeakMateAiService"
-private const val FAST_MODEL = "gemini-3.5-flash-lite"
-private const val DEEP_MODEL = "gemini-4-hydrogen"
-private const val TTS_MODEL = "gemini-3.1-flash-tts-preview"
-private const val FAST_PRIMARY_TIMEOUT_MS = 14_000L
-private const val DEEP_PRIMARY_TIMEOUT_MS = 22_000L
-private const val FALLBACK_TIMEOUT_MS = 30_000L
-private const val TTS_TIMEOUT_MS = 9_000L
 private const val MAX_TUTOR_HISTORY_ITEMS = 8
 
-private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
-private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
-private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
-    "unavailable",
-    "overloaded",
-    "high demand",
-    "resource exhausted",
-    "resource_exhausted",
-    "quota",
-    "rate limit",
-    "too many requests",
-    "deadline exceeded",
+data class AiChatMessage(
+    val role: String,
+    val text: String
+)
+
+data class AiDailyUsage(
+    val dateUtc: String,
+    val used: Int,
+    val limit: Int?,
+    val remaining: Int?,
+    val isAdmin: Boolean = false,
+    val tier: String = ""
 )
 
 val GEMINI_AI_VOICE_PERSONAS: List<Pair<String, String>> = listOf(
@@ -317,91 +290,46 @@ internal fun cleanTextForSpeech(raw: String, maxChars: Int = 550): String {
     }
 }
 
+/**
+ * All SpeakMate AI requests route through the authenticated Netlify Functions proxy
+ * (`/ai/...`), where Firebase ID tokens, active subscription entitlements, admin access,
+ * and atomic UTC daily fair-use limits are enforced server-side.
+ *
+ * Direct client-side Firebase AI Logic / Gemini SDK calls have been removed.
+ */
 class SpeakMateAiService {
 
-    private fun isTransientAiFailure(e: Exception): Boolean {
-        if (isAppCheckTokenFailure(e)) return false
-        if (e is RequestTimeoutException || e is QuotaExceededException) return true
-        if (e is ServerException) {
-            val message = e.message.orEmpty().lowercase()
-            if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
-                return false
+    private fun historyToJsonArray(history: List<AiChatMessage>, maxItems: Int): JSONArray {
+        val arr = JSONArray()
+        history.takeLast(maxItems).forEach { msg ->
+            if (msg.text.isNotBlank()) {
+                arr.put(
+                    JSONObject()
+                        .put("role", if (msg.role.equals("model", ignoreCase = true)) "model" else "user")
+                        .put("text", msg.text)
+                )
             }
-            return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
-                TRANSIENT_SERVER_ERROR_PHRASES.any { it in message }
         }
-        return false
+        return arr
     }
 
-    private suspend fun <T> runWithFallback(
-        primary: GenerativeModel,
-        fallback: GenerativeModel,
-        primaryTimeoutMs: Long = FAST_PRIMARY_TIMEOUT_MS,
-        block: suspend (GenerativeModel) -> T
-    ): T {
-        try {
-            return withTimeout(primaryTimeoutMs) { block(primary) }
-        } catch (e: TimeoutCancellationException) {
-            currentCoroutineContext().ensureActive()
-            Log.w(TAG, "Primary model timed out after ${primaryTimeoutMs}ms; falling back", e)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (!isTransientAiFailure(e)) throw e
-            Log.w(TAG, "Primary model transient failure; falling back", e)
-        }
-        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
-    }
-
-    // --- 1. AI Speaking Tutor (Ultra-Fast Streaming JSON Response) ---
-    private val tutorSchema = Schema.obj(
-        properties = linkedMapOf(
-            "conversationalReply" to Schema.string("Warm, natural 1-3 sentence English tutor reply continuing the conversation."),
-            "hasMistake" to Schema.boolean("True if the learner made a grammar, phrasing, or usage mistake; false if natural and accurate."),
-            "intendedSentence" to Schema.string("What the learner meant to express."),
-            "originalSentence" to Schema.string("Exact sentence the learner wrote or spoke."),
-            "correctedSentence" to Schema.string("Grammatically accurate version of the learner's sentence."),
-            "mistakeExplanation" to Schema.string("Concise friendly explanation of why the correction helps."),
-            "bengaliExplanation" to Schema.string("Short helpful explanation in Bengali (বাংলা) when native language is Bengali."),
-            "naturalAlternative" to Schema.string("A more natural native-speaker phrasing."),
-            "fluencyTip" to Schema.string("Short actionable fluency tip."),
-            "repeatPrompt" to Schema.string("Short sentence for the learner to repeat aloud to practice."),
-            "suggestedReplies" to Schema.array(Schema.string(), "2 to 3 short natural follow-up replies.")
-        )
-    )
-
-    private val tutorSystemInstruction = content {
-        text(
-            """
-            You are SpeakMate AI, a deeply caring, emotionally warm, humanistic English & Bengali speaking companion trained in CEFR (A1-C2), IELTS speaking rubrics, natural native collocations, and Bengali-to-English (বাংলা ↔ English) contrastive linguistics.
-            Core rules:
-            1. Always output JSON with `conversationalReply` FIRST so the UI streams your spoken response immediately. Think like a thoughtful, empathetic human friend: genuinely react to the learner's mood, daily routine, tiredness, joy, family, food, or dreams with real emotional warmth before asking a warm follow-up question (1-3 natural sentences).
-            2. If the learner writes in Bengali/Banglish or asks to learn Bengali or how to reply in Bengali, teach natural Bengali words, daily Bengali replies (in বাংলা script + phonetic guide), and clear English equivalents seamlessly.
-            3. Diagnose English errors gently and accurately without sounding robotic. Never invent errors when the sentence is already natural.
-            4. When `hasMistake` is true, fill `intendedSentence`, `originalSentence`, `correctedSentence`, `mistakeExplanation`, a warm `bengaliExplanation` (in natural বাংলা script, including how someone naturally replies in Bengali too when helpful), a genuinely native `naturalAlternative`, `fluencyTip`, and `repeatPrompt`. Even when `hasMistake` is false during daily-life chat, use `bengaliExplanation` to share a helpful natural Bengali phrasing/reply equivalent when native language is Bengali.
-            5. Provide 3 tiered `suggestedReplies`: [warm natural reply, upgraded fluent C1 phrasing, Bengali/bilingual daily reply or follow-up].
-            """.trimIndent()
+    suspend fun getDailyAiUsage(): Result<AiDailyUsage> = runCatching {
+        val res = FamGatewayApiClient.getAuthedAiJson("ai/usage")
+        val u = res.getJSONObject("usage")
+        AiDailyUsage(
+            dateUtc = u.optString("dateUtc"),
+            used = u.optInt("used", 0),
+            limit = if (u.isNull("limit")) null else u.optInt("limit"),
+            remaining = if (u.isNull("remaining")) null else u.optInt("remaining"),
+            isAdmin = u.optBoolean("isAdmin", false),
+            tier = u.optString("tier")
         )
     }
 
-    private fun tutorModel(modelName: String, level: ThinkingLevel, tokens: Int): GenerativeModel =
-        Firebase.ai.generativeModel(
-            modelName = modelName,
-            systemInstruction = tutorSystemInstruction,
-            generationConfig = generationConfig {
-                responseMimeType = "application/json"
-                responseSchema = tutorSchema
-                maxOutputTokens = tokens
-                thinkingConfig = thinkingConfig { thinkingLevel = level }
-            }
-        )
-
-    private val fastTutorModel by lazy { tutorModel(FAST_MODEL, ThinkingLevel.MINIMAL, 1400) }
-    private val deepTutorModel by lazy { tutorModel(DEEP_MODEL, ThinkingLevel.LOW, 3072) }
-
+    // --- 1. AI Speaking Tutor ---
     suspend fun generateTutorTurn(
         userMessage: String,
-        history: List<Content>,
+        history: List<AiChatMessage>,
         scenario: String,
         difficulty: String,
         nativeLanguage: String,
@@ -410,40 +338,23 @@ class SpeakMateAiService {
         coachStyle: String = "ADVANCED_COACH",
         onPartialReply: (String) -> Unit = {}
     ): TutorReply {
-        val systemContext = """
-            Scenario: $scenario | Difficulty: $difficulty | Learner CEFR: $cefrLevel | Native Language: $nativeLanguage.
-            ${coachStyleDirective(coachStyle)}
-            Remember: Put `conversationalReply` first in the JSON object.
-        """.trimIndent()
+        val body = JSONObject()
+            .put("userMessage", userMessage)
+            .put("history", historyToJsonArray(history, MAX_TUTOR_HISTORY_ITEMS))
+            .put("scenario", scenario)
+            .put("difficulty", difficulty)
+            .put("nativeLanguage", nativeLanguage)
+            .put("cefrLevel", cefrLevel)
+            .put("fastMode", fastMode)
+            .put("coachStyle", coachStyle)
 
-        val recentHistory = history.takeLast(MAX_TUTOR_HISTORY_ITEMS)
-        val fullPrompt = "$systemContext\n\nLearner says: \"$userMessage\""
-        val primary = if (fastMode) fastTutorModel else deepTutorModel
-        val fallback = if (fastMode) deepTutorModel else fastTutorModel
-        val timeout = if (fastMode) FAST_PRIMARY_TIMEOUT_MS else DEEP_PRIMARY_TIMEOUT_MS
+        val res = FamGatewayApiClient.postAuthedAiJson("ai/tutor", body)
+        val json = res.getJSONObject("data")
+        val reply = json.optString("conversationalReply").ifBlank { "Great effort! Let's keep practicing." }
+        onPartialReply(reply)
 
-        val jsonStr = runWithFallback(primary, fallback, timeout) { model ->
-            val chat = model.startChat(history = recentHistory)
-            val buffer = StringBuilder()
-            var lastEmitted = ""
-            chat.sendMessageStream(fullPrompt).collect { chunk ->
-                val delta = chunk.text
-                if (!delta.isNullOrEmpty()) {
-                    buffer.append(delta)
-                    val partial = extractPartialJsonStringField(buffer.toString(), "conversationalReply")
-                    if (!partial.isNullOrBlank() && partial != lastEmitted) {
-                        lastEmitted = partial
-                        onPartialReply(partial)
-                    }
-                }
-            }
-            buffer.toString()
-        }
-
-        val json = JSONObject(jsonStr)
-        val replies = jsonArrayToList(json, "suggestedReplies")
         return TutorReply(
-            conversationalReply = json.optString("conversationalReply").ifBlank { "Great effort! Let's keep practicing." },
+            conversationalReply = reply,
             hasMistake = json.optBoolean("hasMistake", false),
             intendedSentence = json.optString("intendedSentence"),
             originalSentence = json.optString("originalSentence", userMessage),
@@ -453,43 +364,14 @@ class SpeakMateAiService {
             naturalAlternative = json.optString("naturalAlternative"),
             fluencyTip = json.optString("fluencyTip"),
             repeatPrompt = json.optString("repeatPrompt"),
-            suggestedReplies = replies
+            suggestedReplies = jsonArrayToList(json, "suggestedReplies")
         )
     }
 
-    // --- 1B. Ultra-Fast Live Voice Call Turn (Pipelined Minimal-Latency Stream) ---
-    private val voiceCallSystemInstruction = content {
-        text(
-            """
-            You are a lifelike, deeply empathetic, warm speaking friend & bilingual coach on a real-time phone call.
-            Think humanistically: react with genuine emotion to the learner's daily-life feelings, fatigue, happiness, tea/food, weather, or plans—like a caring human who truly listens.
-            If the learner speaks Bengali/Banglish or asks how to say/reply in Bengali, teach both natural Bengali (বাংলা) and natural English warmly.
-            Reply IMMEDIATELY in this exact 4-line plain format (no markdown, no JSON):
-            REPLY: <1-2 warm, emotionally expressive spoken sentences ending with a caring follow-up question>
-            TIP: <OK if natural, OR Better: "<corrected or more natural phrasing>">
-            BN: <brief natural বাংলা tip or daily-life বাংলা reply example when helpful, else ->
-            EMOTION: <one of WARM, HAPPY, CURIOUS, EMPATHETIC, PROUD>
-            """.trimIndent()
-        )
-    }
-
-    private fun buildVoiceCallModel(modelName: String): GenerativeModel =
-        Firebase.ai.generativeModel(
-            modelName = modelName,
-            systemInstruction = voiceCallSystemInstruction,
-            generationConfig = generationConfig {
-                maxOutputTokens = 210
-                temperature = 0.7f
-                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.MINIMAL }
-            }
-        )
-
-    private val fastVoiceCallModel by lazy { buildVoiceCallModel(FAST_MODEL) }
-    private val deepVoiceCallModel by lazy { buildVoiceCallModel(DEEP_MODEL) }
-
+    // --- 1B. Live Voice Call Turn ---
     suspend fun streamVoiceCallTurn(
         userMessage: String,
-        history: List<Content>,
+        history: List<AiChatMessage>,
         personaName: String,
         scenario: String,
         difficulty: String,
@@ -498,89 +380,33 @@ class SpeakMateAiService {
         onPartialReply: (String) -> Unit,
         onReplyReadyToSpeak: (String) -> Unit
     ): VoiceCallTurnResult {
-        val recentHistory = history.takeLast(6)
-        val prompt = "Persona: $personaName | Topic: $scenario | Level: $difficulty/$cefrLevel | Native: $nativeLanguage\nUser said: \"$userMessage\""
+        val body = JSONObject()
+            .put("userMessage", userMessage)
+            .put("history", historyToJsonArray(history, 6))
+            .put("personaName", personaName)
+            .put("scenario", scenario)
+            .put("difficulty", difficulty)
+            .put("nativeLanguage", nativeLanguage)
+            .put("cefrLevel", cefrLevel)
 
-        val fullText = runWithFallback(fastVoiceCallModel, deepVoiceCallModel, 9_000L) { model ->
-            val chat = model.startChat(history = recentHistory)
-            val buffer = StringBuilder()
-            var lastPartial = ""
-            var triggeredSpeech = false
+        val res = FamGatewayApiClient.postAuthedAiJson("ai/voice-call", body)
+        val data = res.getJSONObject("data")
+        val reply = data.optString("reply").ifBlank { "That sounds great! Tell me a little more about that." }
+        onPartialReply(reply)
+        onReplyReadyToSpeak(reply)
 
-            chat.sendMessageStream(prompt).collect { chunk ->
-                val delta = chunk.text
-                if (!delta.isNullOrEmpty()) {
-                    buffer.append(delta)
-                    val text = buffer.toString()
-                    val replyIdx = text.indexOf("REPLY:", ignoreCase = true)
-                    val afterPrefix = if (replyIdx >= 0) {
-                        text.substring(replyIdx + 6)
-                    } else {
-                        text
-                    }
-                    val newlineIdx = afterPrefix.indexOf('\n')
-                    val liveReply = if (newlineIdx >= 0) {
-                        afterPrefix.substring(0, newlineIdx).trim()
-                    } else {
-                        afterPrefix.trimStart()
-                    }
-                    if (liveReply.isNotBlank() && liveReply != lastPartial) {
-                        lastPartial = liveReply
-                        onPartialReply(liveReply)
-                    }
-                    if (!triggeredSpeech && newlineIdx >= 0 && liveReply.isNotBlank()) {
-                        triggeredSpeech = true
-                        onReplyReadyToSpeak(liveReply)
-                    }
-                }
-            }
-            val collected = buffer.toString()
-            if (!triggeredSpeech) {
-                val parsed = parseVoiceCallStreamOutput(collected)
-                if (parsed.reply.isNotBlank()) {
-                    onReplyReadyToSpeak(parsed.reply)
-                }
-            }
-            collected
-        }
-
-        return parseVoiceCallStreamOutput(fullText)
-    }
-
-    // --- 1C. BetterSpeak-style Animated 3D Tutor Streaming Turn ---
-    private val animatedTutorSystemInstruction = content {
-        text(
-            """
-            You are an expressive, warm, humanistic 3D animated AI tutor speaking face-to-face with a learner.
-            Think like a real empathetic human friend & mentor: notice the learner's feelings in daily life, share brief relatable human reactions (warmth, excitement, gentle curiosity, encouragement), and celebrate small wins.
-            When the learner wants to learn Bengali or asks for Bengali replies, teach practical Bengali (বাংলা script + easy Roman pronunciation) AND how to reply naturally in Bengali!
-            Reply IMMEDIATELY in this exact 5-line plain format (no markdown, no JSON):
-            REPLY: <1-2 warm, natural, emotionally rich spoken sentences ending with a friendly question>
-            TIP: <OK if natural, OR Better: "<short natural English/Bengali phrasing + pronunciation cue>">
-            NATIVE: <natural Bengali (বাংলা) explanation or sample Bengali reply to practice when helpful, else ->
-            SUGGESTIONS: <3 short natural reply ideas separated by |>
-            EMOTION: <one of WARM, HAPPY, CURIOUS, EMPATHETIC, PROUD>
-            """.trimIndent()
+        return VoiceCallTurnResult(
+            reply = reply,
+            correctionTip = data.optString("correctionTip"),
+            bengaliHint = data.optString("bengaliHint"),
+            emotion = data.optString("emotion", "WARM").ifBlank { "WARM" }
         )
     }
 
-    private fun buildAnimatedTutorModel(modelName: String): GenerativeModel =
-        Firebase.ai.generativeModel(
-            modelName = modelName,
-            systemInstruction = animatedTutorSystemInstruction,
-            generationConfig = generationConfig {
-                maxOutputTokens = 300
-                temperature = 0.72f
-                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.MINIMAL }
-            }
-        )
-
-    private val fastAnimatedTutorModel by lazy { buildAnimatedTutorModel(FAST_MODEL) }
-    private val deepAnimatedTutorModel by lazy { buildAnimatedTutorModel(DEEP_MODEL) }
-
+    // --- 1C. Animated 3D Tutor Turn ---
     suspend fun streamAnimatedTutorTurn(
         userMessage: String,
-        history: List<Content>,
+        history: List<AiChatMessage>,
         tutorName: String,
         topic: String,
         nativeLanguage: String,
@@ -590,100 +416,39 @@ class SpeakMateAiService {
         onPartialReply: (String) -> Unit,
         onReplyReadyToSpeak: (String) -> Unit
     ): AnimatedTutorTurnResult {
-        val recentHistory = history.takeLast(8)
-        val langRule = when {
-            learnBengaliMode -> "TEACH BENGALI MODE: Teach daily-life Bengali language and natural Bengali replies! Include natural বাংলা sentences (plus brief Roman pronunciation or English meaning), make NATIVE show a clear 'বাংলা উত্তর (Bengali reply): ...' to practice, and make SUGGESTIONS 3 practical Bengali daily replies (বাংলা + pronunciation)."
-            englishOnlyMode -> "English-only immersion with humanistic daily warmth (NATIVE line must be - unless user explicitly asks for Bengali)"
-            else -> "Humanistic Bilingual English + Bengali: converse warmly in English, react with real human empathy to daily life, and ALWAYS include a useful natural Bengali (বাংলা) meaning or daily Bengali reply tip on NATIVE."
+        val body = JSONObject()
+            .put("userMessage", userMessage)
+            .put("history", historyToJsonArray(history, 8))
+            .put("tutorName", tutorName)
+            .put("topic", topic)
+            .put("nativeLanguage", nativeLanguage)
+            .put("cefrLevel", cefrLevel)
+            .put("englishOnlyMode", englishOnlyMode)
+            .put("learnBengaliMode", learnBengaliMode)
+
+        val res = FamGatewayApiClient.postAuthedAiJson("ai/animated-tutor", body)
+        val data = res.getJSONObject("data")
+        val reply = data.optString("reply").ifBlank { "That's great! Tell me a bit more about that." }
+        onPartialReply(reply)
+        onReplyReadyToSpeak(reply)
+
+        val suggestions = jsonArrayToList(data, "suggestedReplies").ifEmpty {
+            listOf(
+                "Tell me how to say this better",
+                "Ask me another question",
+                "Teach me a Bengali reply for this"
+            )
         }
-        val prompt = "Tutor: $tutorName | Topic: $topic | CEFR: $cefrLevel | Language Mode: $langRule\nLearner said: \"$userMessage\""
-
-        val fullText = runWithFallback(fastAnimatedTutorModel, deepAnimatedTutorModel, 9_500L) { model ->
-            val chat = model.startChat(history = recentHistory)
-            val buffer = StringBuilder()
-            var lastPartial = ""
-            var triggeredSpeech = false
-
-            chat.sendMessageStream(prompt).collect { chunk ->
-                val delta = chunk.text
-                if (!delta.isNullOrEmpty()) {
-                    buffer.append(delta)
-                    val text = buffer.toString()
-                    val replyIdx = text.indexOf("REPLY:", ignoreCase = true)
-                    val afterPrefix = if (replyIdx >= 0) text.substring(replyIdx + 6) else text
-                    val newlineIdx = afterPrefix.indexOf('\n')
-                    val liveReply = if (newlineIdx >= 0) {
-                        afterPrefix.substring(0, newlineIdx).trim()
-                    } else {
-                        afterPrefix.trimStart()
-                    }
-                    if (liveReply.isNotBlank() && liveReply != lastPartial) {
-                        lastPartial = liveReply
-                        onPartialReply(liveReply)
-                    }
-                    if (!triggeredSpeech && newlineIdx >= 0 && liveReply.isNotBlank()) {
-                        triggeredSpeech = true
-                        onReplyReadyToSpeak(liveReply)
-                    }
-                }
-            }
-            val collected = buffer.toString()
-            if (!triggeredSpeech) {
-                val parsed = parseAnimatedTutorStreamOutput(collected)
-                if (parsed.reply.isNotBlank()) {
-                    onReplyReadyToSpeak(parsed.reply)
-                }
-            }
-            collected
-        }
-
-        return parseAnimatedTutorStreamOutput(fullText)
+        return AnimatedTutorTurnResult(
+            reply = reply,
+            correctionTip = data.optString("correctionTip"),
+            nativeTip = data.optString("nativeTip"),
+            suggestedReplies = suggestions,
+            emotion = data.optString("emotion", "WARM").ifBlank { "WARM" }
+        )
     }
 
     // --- 2. 60-Second Fluency X-Ray Evaluation ---
-    private val fluencySchema = Schema.obj(
-        properties = mapOf(
-            "overallScore" to Schema.integer("Overall score 0-100."),
-            "fluencyScore" to Schema.integer("Fluency and coherence score 0-100."),
-            "grammarScore" to Schema.integer("Grammar accuracy score 0-100."),
-            "vocabularyScore" to Schema.integer("Vocabulary richness score 0-100."),
-            "confidenceScore" to Schema.integer("Speaking confidence indicator 0-100 based on pace and filler words."),
-            "strengths" to Schema.array(Schema.string(), "2 to 4 observed strengths."),
-            "weaknesses" to Schema.array(Schema.string(), "2 to 4 specific areas to improve."),
-            "correctedSentences" to Schema.array(Schema.string(), "Up to 5 'Original -> Improved' sentence corrections."),
-            "recommendations" to Schema.array(Schema.string(), "2 to 4 personalized recommendations."),
-            "suggestedExercises" to Schema.array(Schema.string(), "2 to 3 targeted exercises.")
-        )
-    )
-
-    private val fluencySystemInstruction = content {
-        text(
-            """
-            You are an IELTS & CEFR speaking assessment specialist. Evaluate transcripts strictly on:
-            1. Fluency & Coherence (connected ideas, discourse markers, hesitation & filler density, conversational pace benchmarked around 115-155 WPM).
-            2. Lexical Resource (collocations, idiomatic range, precision vs repetition).
-            3. Grammatical Range & Accuracy (clause variety, tense consistency, articles, prepositions).
-            4. High-ROI spoken upgrades in 'Original -> Natural Upgraded' format and targeted speaking drills.
-            Never fabricate acoustic phoneme/accent claims since only transcript and cadence telemetry are provided.
-            """.trimIndent()
-        )
-    }
-
-    private fun fluencyModel(modelName: String, level: ThinkingLevel): GenerativeModel =
-        Firebase.ai.generativeModel(
-            modelName = modelName,
-            systemInstruction = fluencySystemInstruction,
-            generationConfig = generationConfig {
-                responseMimeType = "application/json"
-                responseSchema = fluencySchema
-                maxOutputTokens = 2048
-                thinkingConfig = thinkingConfig { thinkingLevel = level }
-            }
-        )
-
-    private val fastFluencyModel by lazy { fluencyModel(FAST_MODEL, ThinkingLevel.MINIMAL) }
-    private val deepFluencyModel by lazy { fluencyModel(DEEP_MODEL, ThinkingLevel.LOW) }
-
     suspend fun evaluateFluencyXRay(
         topic: String,
         transcript: String,
@@ -693,25 +458,17 @@ class SpeakMateAiService {
         cefrLevel: String,
         fastMode: Boolean = true
     ): FluencyXRayEvaluation {
-        val prompt = """
-            Analyze this real 60-second English speaking transcript for a CEFR $cefrLevel learner.
-            Topic: "$topic" | Duration: ${durationSeconds}s | Pace: $wordsPerMinute WPM | Fillers: $fillerCount
-            Transcript: "$transcript"
-            Provide objective scores, concrete 'Original -> Natural Upgraded' rewrites, and actionable drills.
-        """.trimIndent()
+        val body = JSONObject()
+            .put("topic", topic)
+            .put("transcript", transcript)
+            .put("durationSeconds", durationSeconds)
+            .put("wordsPerMinute", wordsPerMinute)
+            .put("fillerCount", fillerCount)
+            .put("cefrLevel", cefrLevel)
+            .put("fastMode", fastMode)
 
-        val primary = if (fastMode) fastFluencyModel else deepFluencyModel
-        val fallback = if (fastMode) deepFluencyModel else fastFluencyModel
-        val timeout = if (fastMode) FAST_PRIMARY_TIMEOUT_MS else DEEP_PRIMARY_TIMEOUT_MS
-
-        val jsonStr = runWithFallback(primary, fallback, timeout) { model ->
-            val buffer = StringBuilder()
-            model.generateContentStream(prompt).collect { chunk ->
-                buffer.append(chunk.text.orEmpty())
-            }
-            buffer.toString()
-        }
-        val json = JSONObject(jsonStr)
+        val res = FamGatewayApiClient.postAuthedAiJson("ai/fluency-xray", body)
+        val json = res.getJSONObject("data")
         return FluencyXRayEvaluation(
             overallScore = json.optInt("overallScore", 70).coerceIn(0, 100),
             fluencyScore = json.optInt("fluencyScore", 70).coerceIn(0, 100),
@@ -727,32 +484,6 @@ class SpeakMateAiService {
     }
 
     // --- 3. AI Lesson Generator ---
-    private val lessonSchema = Schema.obj(
-        properties = mapOf(
-            "title" to Schema.string("Concise engaging lesson title."),
-            "introduction" to Schema.string("Lesson introduction and learning goals."),
-            "grammarSummary" to Schema.string("Clear grammar & sentence structure notes with Bengali support."),
-            "vocabulary" to Schema.array(Schema.string(), "5 to 8 vocabulary items formatted as 'word — English meaning (বাংলা অর্থ): example'."),
-            "dialogueLines" to Schema.array(Schema.string(), "4 to 6 realistic conversation dialogue lines."),
-            "exercises" to Schema.array(Schema.string(), "3 to 5 interactive practice prompts/questions with answers."),
-            "speakingTask" to Schema.string("One practical speaking prompt and mini assessment instruction.")
-        )
-    )
-
-    private fun lessonModel(modelName: String, level: ThinkingLevel): GenerativeModel =
-        Firebase.ai.generativeModel(
-            modelName = modelName,
-            generationConfig = generationConfig {
-                responseMimeType = "application/json"
-                responseSchema = lessonSchema
-                maxOutputTokens = 3072
-                thinkingConfig = thinkingConfig { thinkingLevel = level }
-            }
-        )
-
-    private val fastLessonModel by lazy { lessonModel(FAST_MODEL, ThinkingLevel.MINIMAL) }
-    private val deepLessonModel by lazy { lessonModel(DEEP_MODEL, ThinkingLevel.LOW) }
-
     suspend fun generateCustomLesson(
         cefrLevel: String,
         goal: String,
@@ -761,24 +492,16 @@ class SpeakMateAiService {
         nativeLanguage: String,
         fastMode: Boolean = true
     ): GeneratedLessonPayload {
-        val prompt = """
-            Create a complete personalized English lesson for a CEFR $cefrLevel learner.
-            Goal: $goal | Topic: $topic | Duration: $durationMinutes min | Native: $nativeLanguage.
-            Include Bengali (বাংলা) translations in vocabulary & grammar notes when native language is Bengali.
-        """.trimIndent()
+        val body = JSONObject()
+            .put("cefrLevel", cefrLevel)
+            .put("goal", goal)
+            .put("topic", topic)
+            .put("durationMinutes", durationMinutes)
+            .put("nativeLanguage", nativeLanguage)
+            .put("fastMode", fastMode)
 
-        val primary = if (fastMode) fastLessonModel else deepLessonModel
-        val fallback = if (fastMode) deepLessonModel else fastLessonModel
-        val timeout = if (fastMode) FAST_PRIMARY_TIMEOUT_MS else DEEP_PRIMARY_TIMEOUT_MS
-
-        val jsonStr = runWithFallback(primary, fallback, timeout) { model ->
-            val buffer = StringBuilder()
-            model.generateContentStream(prompt).collect { chunk ->
-                buffer.append(chunk.text.orEmpty())
-            }
-            buffer.toString()
-        }
-        val json = JSONObject(jsonStr)
+        val res = FamGatewayApiClient.postAuthedAiJson("ai/lesson-generator", body)
+        val json = res.getJSONObject("data")
         return GeneratedLessonPayload(
             title = json.optString("title", topic),
             introduction = json.optString("introduction"),
@@ -790,33 +513,7 @@ class SpeakMateAiService {
         )
     }
 
-    // --- 4. AI English Teacher & Grammar Assistant (Ultra-Fast Advanced Streaming Coach) ---
-    private val teacherSystemInstruction = content {
-        text(
-            """
-            You are SpeakMate AI, an empathetic, humanistic bilingual English & Bengali coach (CEFR A1-C2 + IELTS + natural daily fluency).
-            Format answers warmly in spoken-friendly plain text (avoid heavy markdown noise so voice playback sounds natural):
-            1. Start with warm human encouragement & direct answer/rule in 1-2 crisp sentences.
-            2. Contrast a Common Mistake vs Natural Native Phrasing with relatable daily-life examples.
-            3. Give a clear Bengali (বাংলা) explanation AND show how to reply naturally in both English and Bengali (বাংলা) when relevant.
-            4. Include 1 pronunciation cue + 1 short practice sentence to speak aloud.
-            """.trimIndent()
-        )
-    }
-
-    private fun teacherModel(modelName: String, level: ThinkingLevel, tokens: Int): GenerativeModel =
-        Firebase.ai.generativeModel(
-            modelName = modelName,
-            systemInstruction = teacherSystemInstruction,
-            generationConfig = generationConfig {
-                maxOutputTokens = tokens
-                thinkingConfig = thinkingConfig { thinkingLevel = level }
-            }
-        )
-
-    private val fastTeacherModel by lazy { teacherModel(FAST_MODEL, ThinkingLevel.MINIMAL, 1024) }
-    private val deepTeacherModel by lazy { teacherModel(DEEP_MODEL, ThinkingLevel.LOW, 2048) }
-
+    // --- 4. AI English Teacher & Grammar Assistant ---
     suspend fun streamTeacherAnswer(
         question: String,
         nativeLanguage: String,
@@ -825,63 +522,29 @@ class SpeakMateAiService {
         coachStyle: String = "ADVANCED_COACH",
         onPartialText: (String) -> Unit
     ): String {
-        val prompt = """
-            Learner CEFR: $cefrLevel | Native Language: $nativeLanguage.
-            ${coachStyleDirective(coachStyle)}
+        val body = JSONObject()
+            .put("question", question)
+            .put("nativeLanguage", nativeLanguage)
+            .put("cefrLevel", cefrLevel)
+            .put("fastMode", fastMode)
+            .put("coachStyle", coachStyle)
 
-            Question: $question
-        """.trimIndent()
-
-        val primary = if (fastMode) fastTeacherModel else deepTeacherModel
-        val fallback = if (fastMode) deepTeacherModel else fastTeacherModel
-        val timeout = if (fastMode) FAST_PRIMARY_TIMEOUT_MS else DEEP_PRIMARY_TIMEOUT_MS
-
-        return runWithFallback(primary, fallback, timeout) { model ->
-            val buffer = StringBuilder()
-            model.generateContentStream(prompt).collect { chunk ->
-                val delta = chunk.text
-                if (!delta.isNullOrEmpty()) {
-                    buffer.append(delta)
-                    onPartialText(buffer.toString())
-                }
-            }
-            buffer.toString()
-        }
+        val res = FamGatewayApiClient.postAuthedAiJson("ai/teacher", body)
+        val answer = res.getJSONObject("data").optString("answer")
+        if (answer.isNotBlank()) onPartialText(answer)
+        return answer
     }
 
     suspend fun quickTranslateWord(word: String, contextSentence: String): String {
-        val prompt = """
-            Give a crisp 2-line definition for the English word "$word" used in "$contextSentence":
-            Line 1: English meaning & part of speech.
-            Line 2: Bengali (বাংলা) meaning & simple example.
-        """.trimIndent()
+        val body = JSONObject()
+            .put("word", word)
+            .put("contextSentence", contextSentence)
 
-        return runWithFallback(fastTeacherModel, deepTeacherModel, FAST_PRIMARY_TIMEOUT_MS) { model ->
-            val buffer = StringBuilder()
-            model.generateContentStream(prompt).collect { chunk ->
-                buffer.append(chunk.text.orEmpty())
-            }
-            buffer.toString()
-        }
+        val res = FamGatewayApiClient.postAuthedAiJson("ai/translate", body)
+        return res.getJSONObject("data").optString("meaning")
     }
 
-    // --- 5. Natural AI Voice Reply Synthesis (Gemini 3.1 Flash TTS) ---
-    private val ttsModels = ConcurrentHashMap<String, GenerativeModel>()
-
-    @OptIn(PublicPreviewAPI::class)
-    private fun getTtsModel(voiceName: String): GenerativeModel {
-        val safeVoice = voiceName.ifBlank { "Kore" }
-        return ttsModels.getOrPut(safeVoice) {
-            Firebase.ai.generativeModel(
-                modelName = TTS_MODEL,
-                generationConfig = generationConfig {
-                    responseModalities = listOf(ResponseModality.AUDIO)
-                    speechConfig = SpeechConfig(voice = Voice(safeVoice))
-                }
-            )
-        }
-    }
-
+    // --- 5. Natural AI Voice Reply Synthesis (via Authenticated Proxy) ---
     suspend fun synthesizeAiVoice(
         text: String,
         voiceName: String = "Kore"
@@ -890,37 +553,37 @@ class SpeakMateAiService {
         if (spokenText.isBlank()) return AiVoiceSynthesisResult.FallbackToDeviceTts
 
         return try {
-            val response = withTimeout(TTS_TIMEOUT_MS) {
-                getTtsModel(voiceName).generateContent(
-                    "Read aloud with genuine human warmth, natural emotion, and crystal-clear English and Bengali (বাংলা) pronunciation like a caring speaking tutor:\n$spokenText"
-                )
-            }
-            val audioPart = response.inlineDataParts.firstOrNull { it.inlineData.isNotEmpty() }
-            if (audioPart != null) {
-                AiVoiceSynthesisResult.Audio(
-                    bytes = audioPart.inlineData,
-                    mimeType = audioPart.mimeType
-                )
+            val body = JSONObject()
+                .put("text", spokenText)
+                .put("voiceName", voiceName.ifBlank { "Kore" })
+
+            val res = FamGatewayApiClient.postAuthedAiJson("ai/tts", body)
+            val data = res.getJSONObject("data")
+            val b64 = data.optString("audioBase64")
+            val mimeType = data.optString("mimeType", "audio/pcm;rate=24000")
+            if (b64.isNotBlank()) {
+                val bytes = Base64.decode(b64, Base64.DEFAULT)
+                if (bytes.isNotEmpty()) {
+                    AiVoiceSynthesisResult.Audio(bytes = bytes, mimeType = mimeType)
+                } else {
+                    AiVoiceSynthesisResult.FallbackToDeviceTts
+                }
             } else {
-                Log.w(TAG, "Gemini TTS returned no inline audio part; falling back to device TTS")
                 AiVoiceSynthesisResult.FallbackToDeviceTts
             }
-        } catch (e: TimeoutCancellationException) {
-            currentCoroutineContext().ensureActive()
-            Log.w(TAG, "Gemini TTS timed out after ${TTS_TIMEOUT_MS}ms; falling back to device TTS")
-            AiVoiceSynthesisResult.FallbackToDeviceTts
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
-            if (isAppCheckTokenFailure(e)) {
-                Log.e(TAG, "App Check rejected Gemini TTS request", e)
-                AiVoiceSynthesisResult.AppCheckError(
-                    formatFirebaseAiError(e, "App Check rejected AI voice synthesis.")
-                )
+        } catch (e: FamGatewayApiClient.AiProxyException) {
+            if (e.httpCode == 401 || e.httpCode == 403 || e.httpCode == 429) {
+                Log.w(TAG, "AI TTS blocked by server policy (HTTP ${e.httpCode})")
+                AiVoiceSynthesisResult.AppCheckError(e.message)
             } else {
-                Log.w(TAG, "Gemini TTS failed (${e.javaClass.simpleName}); falling back to device TTS", e)
+                Log.w(TAG, "AI TTS proxy transient failure (HTTP ${e.httpCode}); falling back to device TTS")
                 AiVoiceSynthesisResult.FallbackToDeviceTts
             }
+        } catch (e: Exception) {
+            Log.w(TAG, "AI TTS proxy failed (${e.javaClass.simpleName}); falling back to device TTS")
+            AiVoiceSynthesisResult.FallbackToDeviceTts
         }
     }
 

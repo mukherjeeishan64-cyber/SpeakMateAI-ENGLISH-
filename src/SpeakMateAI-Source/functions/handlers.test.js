@@ -164,7 +164,7 @@ function makeRes() {
   };
 }
 
-function setupHarness(initialNowMs = 1_700_000_000_000, fetchImpl = null) {
+function setupHarness(initialNowMs = 1_700_000_000_000, fetchImpl = null, opts = {}) {
   let currentNow = initialNowMs;
   const db = createFakeFirestore();
   const tokens = {
@@ -172,10 +172,22 @@ function setupHarness(initialNowMs = 1_700_000_000_000, fetchImpl = null) {
     bob_token: { uid: "bob", email: "bob@example.com", email_verified: true },
     admin_token: { uid: "admin1", email: ADMIN_EMAIL, email_verified: true }
   };
+  const creationTimes = opts.creationTimes || {
+    alice: new Date(initialNowMs).toISOString(),
+    bob: new Date(initialNowMs).toISOString()
+  };
   const auth = {
     async verifyIdToken(t) {
       if (!tokens[t]) throw new Error("Invalid token");
       return tokens[t];
+    },
+    async getUser(uid) {
+      return {
+        uid,
+        metadata: {
+          creationTime: creationTimes[uid] || null
+        }
+      };
     }
   };
   const defaultFetch = async () => ({
@@ -195,6 +207,7 @@ function setupHarness(initialNowMs = 1_700_000_000_000, fetchImpl = null) {
     getWebhookUrl: () => "https://example.test/famgatewayWebhook",
     getAllowedOrigins: () => new Set(["https://gen-lang-client-0077075850.web.app"]),
     primaryAdminEmail: ADMIN_EMAIL,
+    getTrialCutoffMs: () => opts.trialCutoffMs ?? null,
     nowMs: () => currentNow,
     logWarn: () => {},
     logError: () => {}
@@ -212,7 +225,7 @@ async function seedAlice(db) {
     userId: "alice",
     username: "Alice",
     premiumActive: false,
-    subscriptionTier: "FREE"
+    subscriptionTier: "NONE"
   });
 }
 
@@ -299,7 +312,7 @@ test("successful order creation, pending check, and verified payment activates P
       status: 200,
       text: async () => JSON.stringify({
         status: "success",
-        data: { amount: "599.00", utr: "UTR222222", transaction_id: "TXN_2", sender_name: "Alice" }
+        data: { amount: "799.00", utr: "UTR222222", transaction_id: "TXN_2", sender_name: "Alice" }
       })
     };
   };
@@ -461,7 +474,7 @@ test("webhook verifies HMAC signature, enforces idempotency, blocks duplicate UT
   assert.equal((await db.collection("payment_security_events").get()).size, 2);
 });
 
-test("expired subscriptions automatically downgrade to FREE on checkMySubscription", async () => {
+test("expired subscriptions automatically downgrade to NONE on checkMySubscription", async () => {
   const { db, service, setNow, getNow } = setupHarness();
   await seedAlice(db);
   await db.collection("users").doc("alice").update({
@@ -485,7 +498,7 @@ test("expired subscriptions automatically downgrade to FREE on checkMySubscripti
   );
   assert.equal(activeRes.body.premiumActive, true);
 
-  // Advance past expiry -> downgrades to FREE
+  // Advance past expiry -> downgrades to NONE
   setNow(getNow() + 5000);
   const expRes = makeRes();
   await service.handleCheckMySubscription(
@@ -493,21 +506,21 @@ test("expired subscriptions automatically downgrade to FREE on checkMySubscripti
     expRes
   );
   assert.equal(expRes.body.premiumActive, false);
-  assert.equal(expRes.body.subscriptionTier, "FREE");
+  assert.equal(expRes.body.subscriptionTier, "NONE");
   assert.equal((await db.collection("users").doc("alice").get()).data().premiumActive, false);
 });
 
-test("admin plan management blocks deactivating/deleting last active plan and rejects inactive purchases", async () => {
+test("admin plan management blocks deactivating/deleting last active regular plan and rejects inactive purchases", async () => {
   const { db, service } = setupHarness();
   await seedAlice(db);
 
-  // Seed default plans as admin
+  // Seed default plans as admin (trial_1day + weekly + monthly + yearly)
   const seedRes = makeRes();
   await service.handleAdminManagePlan(
     { method: "POST", headers: { authorization: "Bearer admin_token" }, body: { action: "seed" } },
     seedRes
   );
-  assert.equal(seedRes.body.seededCount, 3);
+  assert.equal(seedRes.body.seededCount, 4);
 
   // Deactivate weekly and monthly -> OK
   for (const planId of ["weekly", "monthly"]) {
@@ -542,3 +555,465 @@ test("admin plan management blocks deactivating/deleting last active plan and re
   );
   assert.equal(buyInactive.statusCode, 409);
 });
+
+test("incremental payable_amount (₹99 -> ₹99.03) is stored separately, validated strictly, and rejects invalid provider increments", async () => {
+  let providerPayable = "99.03";
+  let verifyPayload = { status: "success", data: { amount: "99.00", payable_amount: "99.03", utr: "UTR_PARITY_VERIFY" } };
+  const fetchMock = async (url) => {
+    if (url.includes("/api/create-order")) {
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({
+          status: "success",
+          data: {
+            order_id: providerPayable === "99.03" ? "fg_INC_OK" : "fg_INC_BAD",
+            payable_amount: providerPayable,
+            qr_url: "https://famgateway.in/qr/inc.png",
+            upi_intent: "upi://pay?pa=merchant@upi&am=99.03"
+          }
+        })
+      };
+    }
+    return { ok: true, status: 200, text: async () => JSON.stringify(verifyPayload) };
+  };
+
+  const { db, service } = setupHarness(1_700_000_000_000, fetchMock);
+  await seedAlice(db);
+
+  // Order creation with invalid increment (> 99 paise) -> 502, nothing persisted
+  providerPayable = "100.00";
+  const badCreate = makeRes();
+  await service.handleCreateFamOrder(
+    { method: "POST", headers: { authorization: "Bearer alice_token" }, body: { planId: "monthly" } },
+    badCreate
+  );
+  assert.equal(badCreate.statusCode, 502);
+  assert.equal((await db.collection("payment_orders").doc("fg_INC_BAD").get()).exists, false);
+
+  // Order creation with valid +3 paise increment (₹99 -> ₹99.03) stores both separately
+  providerPayable = "99.03";
+  const okCreate = makeRes();
+  await service.handleCreateFamOrder(
+    { method: "POST", headers: { authorization: "Bearer alice_token" }, body: { planId: "monthly" } },
+    okCreate
+  );
+  assert.equal(okCreate.statusCode, 200);
+  assert.equal(okCreate.body.order.amountInr, 99);
+  assert.equal(okCreate.body.order.payableAmountInr, 99.03);
+  const storedOrder = (await db.collection("payment_orders").doc("fg_INC_OK").get()).data();
+  assert.equal(storedOrder.amountInr, 99);
+  assert.equal(storedOrder.payableAmountInr, 99.03);
+  assert.equal(storedOrder.payableOffsetPaise, 3);
+
+  // Underpayment (99.00) and overpayment (99.04) rejected identically via verify-order and webhook
+  verifyPayload = { status: "success", data: { amount: "99.00", utr: "UTR_UNDER" } };
+  const underRes = makeRes();
+  await service.handleVerifyFamOrder(
+    { method: "POST", headers: { authorization: "Bearer alice_token" }, body: { orderId: "fg_INC_OK" } },
+    underRes
+  );
+  assert.equal(underRes.statusCode, 409);
+
+  verifyPayload = { status: "success", data: { amount: "99.04", utr: "UTR_OVER" } };
+  const overVerifyRes = makeRes();
+  await service.handleVerifyFamOrder(
+    { method: "POST", headers: { authorization: "Bearer alice_token" }, body: { orderId: "fg_INC_OK" } },
+    overVerifyRes
+  );
+  assert.equal(overVerifyRes.statusCode, 409);
+
+  const overHookPayload = { event: "payment.success", order_id: "fg_INC_OK", amount: "99.04", utr: "UTR_OVER" };
+  const signedOver = signWebhook(overHookPayload);
+  const overHookRes = makeRes();
+  await service.handleFamgatewayWebhook(
+    { method: "POST", headers: { "x-famgateway-signature": signedOver.sig }, rawBody: signedOver.rawBody, body: overHookPayload },
+    overHookRes
+  );
+  assert.equal(overHookRes.statusCode, 409);
+  assert.equal(overHookRes.body.status, "amount_mismatch");
+
+  // Conflicting amount & payable_amount rejected identically via webhook AND verify-order
+  verifyPayload = { status: "success", data: { amount: "99.00", payable_amount: "99.05", utr: "UTR_CONFLICT" } };
+  const verifyConflict = makeRes();
+  await service.handleVerifyFamOrder(
+    { method: "POST", headers: { authorization: "Bearer alice_token" }, body: { orderId: "fg_INC_OK" } },
+    verifyConflict
+  );
+  assert.equal(verifyConflict.statusCode, 409);
+
+  const conflictHookPayload = { event: "payment.success", order_id: "fg_INC_OK", amount: "99.00", payable_amount: "99.05", utr: "UTR_CONFLICT" };
+  const signedConflict = signWebhook(conflictHookPayload);
+  const hookConflict = makeRes();
+  await service.handleFamgatewayWebhook(
+    { method: "POST", headers: { "x-famgateway-signature": signedConflict.sig }, rawBody: signedConflict.rawBody, body: conflictHookPayload },
+    hookConflict
+  );
+  assert.equal(hookConflict.statusCode, 409);
+  assert.equal(hookConflict.body.status, "amount_mismatch");
+
+  // Valid payment fulfills identically and stores original amountInr + payableAmountInr + paidAmountInr
+  const validHookPayload = { event: "payment.success", order_id: "fg_INC_OK", amount: "99.00", payable_amount: "99.03", utr: "UTR_INC_PAID" };
+  const signedValid = signWebhook(validHookPayload);
+  const hookOk = makeRes();
+  await service.handleFamgatewayWebhook(
+    { method: "POST", headers: { "x-famgateway-signature": signedValid.sig }, rawBody: signedValid.rawBody, body: validHookPayload },
+    hookOk
+  );
+  assert.equal(hookOk.statusCode, 200);
+  assert.equal(hookOk.body.status, "fulfilled");
+
+  const paidOrder = (await db.collection("payment_orders").doc("fg_INC_OK").get()).data();
+  assert.equal(paidOrder.amountInr, 99);
+  assert.equal(paidOrder.payableAmountInr, 99.03);
+  assert.equal(paidOrder.paidAmountInr, 99.03);
+  const paidTxn = (await db.collection("payment_transactions").doc("utr_UTR_INC_PAID").get()).data();
+  assert.equal(paidTxn.amountInr, 99);
+  assert.equal(paidTxn.payableAmountInr, 99.03);
+  assert.equal(paidTxn.paidAmountInr, 99.03);
+
+  // Duplicate UTR replay remains blocked even for incremented orders
+  await db.collection("payment_orders").doc("fg_INC_DUP").set({
+    orderId: "fg_INC_DUP", uid: "alice", planId: "monthly", planName: "Monthly", tier: "PREMIUM_MONTHLY",
+    amountInr: 99, payableAmountInr: 99.03, durationDays: 30, status: "PENDING"
+  });
+  const dupPayload = { event: "payment.success", order_id: "fg_INC_DUP", amount: "99.03", utr: "UTR_INC_PAID" };
+  const signedDup = signWebhook(dupPayload);
+  const dupRes = makeRes();
+  await service.handleFamgatewayWebhook(
+    { method: "POST", headers: { "x-famgateway-signature": signedDup.sig }, rawBody: signedDup.rawBody, body: dupPayload },
+    dupRes
+  );
+  assert.equal(dupRes.statusCode, 409);
+  assert.equal(dupRes.body.status, "duplicate_utr");
+});
+
+test("verify-order sends API key only in X-Api-Key header and never in query string", async () => {
+  const captured = [];
+  const fetchMock = async (url, options = {}) => {
+    captured.push({ url, options });
+    return {
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({
+        status: "success",
+        data: { amount: "99.00", utr: "UTR_HDR_ONLY", transaction_id: "TXN_HDR" }
+      })
+    };
+  };
+
+  const { db, service } = setupHarness(1_700_000_000_000, fetchMock);
+  await seedAlice(db);
+  // Legacy order without payableAmountInr
+  await db.collection("payment_orders").doc("fg_HDR_ONLY").set({
+    orderId: "fg_HDR_ONLY",
+    uid: "alice",
+    planId: "monthly",
+    planName: "Monthly",
+    tier: "PREMIUM_MONTHLY",
+    amountInr: 99,
+    durationDays: 30,
+    status: "PENDING"
+  });
+
+  const res = makeRes();
+  await service.handleVerifyFamOrder(
+    { method: "POST", headers: { authorization: "Bearer alice_token" }, body: { orderId: "fg_HDR_ONLY" } },
+    res
+  );
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.status, "PAID");
+  assert.equal(captured.length, 1);
+
+  const reqUrl = String(captured[0].url);
+  assert.equal(reqUrl.includes("verify-order.php"), true);
+  assert.equal(reqUrl.includes("order_id=fg_HDR_ONLY"), true);
+  assert.equal(reqUrl.includes("api_key"), false, "API key query param must not be present in URL");
+  assert.equal(reqUrl.includes(TEST_API_KEY), false, "API key value must not be present in URL");
+  assert.equal(captured[0].options?.headers?.["X-Api-Key"], TEST_API_KEY);
+
+  // Confirm legacy order fulfills and persists all three reconciliation fields
+  const orderAfter = (await db.collection("payment_orders").doc("fg_HDR_ONLY").get()).data();
+  assert.equal(orderAfter.amountInr, 99);
+  assert.equal(orderAfter.paidAmountInr, 99);
+  const txnAfter = (await db.collection("payment_transactions").doc("utr_UTR_HDR_ONLY").get()).data();
+  assert.equal(txnAfter.amountInr, 99);
+  assert.equal(txnAfter.payableAmountInr, 99);
+  assert.equal(txnAfter.paidAmountInr, 99);
+  const subAfter = (await db.collection("subscriptions").doc("alice").get()).data();
+  assert.equal(subAfter.lastAmountInr, 99);
+  assert.equal(subAfter.lastPaidAmountInr, 99);
+});
+
+test("one-time ₹1 trial: enforces new-account cutoff, allows retry after failed/expired order, consumes once on paid, survives profile delete", async () => {
+  const cutoffMs = Date.parse("2026-12-22T06:00:00Z");
+  const startNow = cutoffMs + 60_000;
+  let nextOrderId = "fg_TRIAL_1";
+  let verifyMode = "failed";
+
+  const fetchMock = async (url) => {
+    if (url.includes("/api/create-order")) {
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({
+          status: "success",
+          data: {
+            order_id: nextOrderId,
+            payable_amount: "1.00",
+            qr_url: "https://famgateway.in/qr/trial.png",
+            upi_intent: "upi://pay?pa=merchant@upi&am=1"
+          }
+        })
+      };
+    }
+    if (verifyMode === "failed") {
+      return { ok: true, status: 200, text: async () => JSON.stringify({ status: "failed" }) };
+    }
+    return {
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({
+        status: "success",
+        data: { amount: "1.00", utr: "UTR_TRIAL_OK", transaction_id: "TXN_TRIAL_1" }
+      })
+    };
+  };
+
+  const { db, service, setNow } = setupHarness(startNow, fetchMock, {
+    trialCutoffMs: cutoffMs,
+    creationTimes: {
+      alice: new Date(cutoffMs + 5000).toISOString(), // new account
+      bob: new Date(cutoffMs - 5000).toISOString()    // old account before cutoff
+    }
+  });
+  await seedAlice(db);
+  await db.collection("users").doc("bob").set({
+    userId: "bob", username: "Bob", premiumActive: false, subscriptionTier: "NONE"
+  });
+
+  // Pre-cutoff account rejected with 403
+  const bobTry = makeRes();
+  await service.handleCreateFamOrder(
+    { method: "POST", headers: { authorization: "Bearer bob_token" }, body: { planId: "trial_1day" } },
+    bobTry
+  );
+  assert.equal(bobTry.statusCode, 403);
+
+  // Eligible new account starts trial order
+  const firstOrder = makeRes();
+  await service.handleCreateFamOrder(
+    { method: "POST", headers: { authorization: "Bearer alice_token" }, body: { planId: "trial_1day" } },
+    firstOrder
+  );
+  assert.equal(firstOrder.statusCode, 200);
+  assert.equal(firstOrder.body.order.amountInr, 1);
+
+  // Concurrent duplicate pending trial order blocked with 409
+  nextOrderId = "fg_TRIAL_DUP_PENDING";
+  const dupPending = makeRes();
+  await service.handleCreateFamOrder(
+    { method: "POST", headers: { authorization: "Bearer alice_token" }, body: { planId: "trial_1day" } },
+    dupPending
+  );
+  assert.equal(dupPending.statusCode, 409);
+
+  // Failed unpaid trial releases lock and does NOT consume trial eligibility
+  const failCheck = makeRes();
+  await service.handleVerifyFamOrder(
+    { method: "POST", headers: { authorization: "Bearer alice_token" }, body: { orderId: "fg_TRIAL_1" } },
+    failCheck
+  );
+  assert.equal(failCheck.body.status, "FAILED");
+  assert.equal((await db.collection("trial_claims").doc("alice").get()).exists, false);
+  assert.equal((await db.collection("pending_trial_locks").doc("alice").get()).exists, false);
+
+  // Retry succeeds and fulfills trial, writing permanent trial_claims/{uid}
+  nextOrderId = "fg_TRIAL_2";
+  const retryOrder = makeRes();
+  await service.handleCreateFamOrder(
+    { method: "POST", headers: { authorization: "Bearer alice_token" }, body: { planId: "trial_1day" } },
+    retryOrder
+  );
+  assert.equal(retryOrder.statusCode, 200);
+
+  verifyMode = "paid";
+  const paidCheck = makeRes();
+  await service.handleVerifyFamOrder(
+    { method: "POST", headers: { authorization: "Bearer alice_token" }, body: { orderId: "fg_TRIAL_2" } },
+    paidCheck
+  );
+  assert.equal(paidCheck.statusCode, 200);
+  assert.equal(paidCheck.body.status, "PAID");
+  assert.equal(paidCheck.body.tier, "TRIAL_1DAY");
+  assert.equal((await db.collection("trial_claims").doc("alice").get()).exists, true);
+  assert.equal((await db.collection("pending_trial_locks").doc("alice").get()).exists, false);
+
+  // Deleting user profile doc and expiring subscription does NOT restore trial eligibility
+  setNow(startNow + 2 * DAY_MS);
+  await service.runExpireSubscriptions();
+  assert.equal((await db.collection("users").doc("alice").get()).data().subscriptionTier, "NONE");
+  await db.collection("users").doc("alice").delete();
+  await db.collection("users").doc("alice").set({
+    userId: "alice", username: "Alice Again", premiumActive: false, subscriptionTier: "NONE"
+  });
+
+  const subStatus = makeRes();
+  await service.handleCheckMySubscription(
+    { method: "GET", headers: { authorization: "Bearer alice_token" }, body: {} },
+    subStatus
+  );
+  assert.equal(subStatus.body.trialEligible, false);
+  assert.equal(subStatus.body.trialUsed, true);
+  assert.equal(subStatus.body.trialIneligibilityReason, "trial_already_used");
+
+  const secondTrial = makeRes();
+  await service.handleCreateFamOrder(
+    { method: "POST", headers: { authorization: "Bearer alice_token" }, body: { planId: "trial_1day" } },
+    secondTrial
+  );
+  assert.equal(secondTrial.statusCode, 403);
+
+  // Duplicate paid trial race via webhook is blocked with 409 and logs security event
+  await db.collection("payment_orders").doc("fg_TRIAL_RACE").set({
+    orderId: "fg_TRIAL_RACE", uid: "alice", planId: "trial_1day", planName: "One-Day Trial",
+    tier: "TRIAL_1DAY", amountInr: 1, payableAmountInr: 1, durationDays: 1, status: "PENDING"
+  });
+  const racePayload = { event: "payment.success", order_id: "fg_TRIAL_RACE", amount: "1.00", utr: "UTR_TRIAL_RACE" };
+  const signedRace = signWebhook(racePayload);
+  const raceRes = makeRes();
+  await service.handleFamgatewayWebhook(
+    { method: "POST", headers: { "x-famgateway-signature": signedRace.sig }, rawBody: signedRace.rawBody, body: racePayload },
+    raceRes
+  );
+  assert.equal(raceRes.statusCode, 409);
+  assert.equal(raceRes.body.status, "trial_already_used");
+  assert.equal((await db.collection("payment_security_events").get()).size, 1);
+});
+
+test("blocks duplicate pending orders for same regular plan and enforces valid admin tiers", async () => {
+  const fetchMock = async (url) => ({
+    ok: true,
+    status: 200,
+    text: async () => JSON.stringify({
+      status: "success",
+      data: {
+        order_id: url.includes("create-order") ? "fg_REG_1" : "fg_REG_2",
+        payable_amount: "99.00",
+        qr_url: "https://famgateway.in/qr/reg.png",
+        upi_intent: "upi://pay?pa=merchant@upi&am=99"
+      }
+    })
+  });
+  const { db, service } = setupHarness(1_700_000_000_000, fetchMock);
+  await seedAlice(db);
+
+  const ord1 = makeRes();
+  await service.handleCreateFamOrder(
+    { method: "POST", headers: { authorization: "Bearer alice_token" }, body: { planId: "monthly" } },
+    ord1
+  );
+  assert.equal(ord1.statusCode, 200);
+
+  const ordDup = makeRes();
+  await service.handleCreateFamOrder(
+    { method: "POST", headers: { authorization: "Bearer alice_token" }, body: { planId: "monthly" } },
+    ordDup
+  );
+  assert.equal(ordDup.statusCode, 409);
+
+  // Admin rejects FREE tier
+  const badTier = makeRes();
+  await service.handleAdminUpdateUserSubscription(
+    { method: "POST", headers: { authorization: "Bearer admin_token" }, body: { targetUid: "alice", tier: "FREE" } },
+    badTier
+  );
+  assert.equal(badTier.statusCode, 400);
+
+  // Admin sets TRIAL_1DAY and then revokes to NONE
+  const setTrial = makeRes();
+  await service.handleAdminUpdateUserSubscription(
+    { method: "POST", headers: { authorization: "Bearer admin_token" }, body: { targetUid: "alice", tier: "TRIAL_1DAY" } },
+    setTrial
+  );
+  assert.equal(setTrial.statusCode, 200);
+  assert.equal((await db.collection("subscriptions").doc("alice").get()).data().planName, "One-Day Trial");
+
+  const revoke = makeRes();
+  await service.handleAdminUpdateUserSubscription(
+    { method: "POST", headers: { authorization: "Bearer admin_token" }, body: { targetUid: "alice", tier: "NONE" } },
+    revoke
+  );
+  assert.equal(revoke.statusCode, 200);
+  assert.equal((await db.collection("users").doc("alice").get()).data().subscriptionTier, "NONE");
+  assert.equal((await db.collection("users").doc("alice").get()).data().premiumActive, false);
+});
+
+test("regular-plan pending lock blocks duplicate concurrent orders and releases cleanly on failed verification", async () => {
+  let step = "create";
+  let nextId = "fg_LOCK_1";
+  const fetchMock = async (url) => {
+    if (url.includes("create-order")) {
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({
+          status: "success",
+          data: {
+            order_id: nextId,
+            payable_amount: "49.00",
+            qr_url: "https://famgateway.in/qr/lock.png",
+            upi_intent: "upi://pay?pa=merchant@upi&am=49"
+          }
+        })
+      };
+    }
+    return { ok: true, status: 200, text: async () => JSON.stringify({ status: "failed" }) };
+  };
+
+  const { db, service } = setupHarness(1_700_000_000_000, fetchMock);
+  await seedAlice(db);
+
+  // First order creates pending_plan_locks/alice_weekly
+  const r1 = makeRes();
+  await service.handleCreateFamOrder(
+    { method: "POST", headers: { authorization: "Bearer alice_token" }, body: { planId: "weekly" } },
+    r1
+  );
+  assert.equal(r1.statusCode, 200);
+  const lockDoc = await db.collection("pending_plan_locks").doc("alice_weekly").get();
+  assert.equal(lockDoc.exists, true);
+  assert.equal(lockDoc.data().orderId, "fg_LOCK_1");
+  assert.equal(typeof lockDoc.data().nonce, "string");
+
+  // Second attempt for same plan blocked by pending lock with 409
+  nextId = "fg_LOCK_2";
+  const r2 = makeRes();
+  await service.handleCreateFamOrder(
+    { method: "POST", headers: { authorization: "Bearer alice_token" }, body: { planId: "weekly" } },
+    r2
+  );
+  assert.equal(r2.statusCode, 409);
+
+  // Failed verify releases pending_plan_locks/alice_weekly
+  step = "verify";
+  const rv = makeRes();
+  await service.handleVerifyFamOrder(
+    { method: "POST", headers: { authorization: "Bearer alice_token" }, body: { orderId: "fg_LOCK_1" } },
+    rv
+  );
+  assert.equal(rv.body.status, "FAILED");
+  assert.equal((await db.collection("pending_plan_locks").doc("alice_weekly").get()).exists, false);
+
+  // Retry succeeds now that lock is released
+  step = "create";
+  nextId = "fg_LOCK_3";
+  const r3 = makeRes();
+  await service.handleCreateFamOrder(
+    { method: "POST", headers: { authorization: "Bearer alice_token" }, body: { planId: "weekly" } },
+    r3
+  );
+  assert.equal(r3.statusCode, 200);
+  assert.equal(r3.body.order.orderId, "fg_LOCK_3");
+});
+

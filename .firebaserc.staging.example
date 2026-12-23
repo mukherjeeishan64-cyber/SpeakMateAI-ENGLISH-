@@ -1,0 +1,5 @@
+{
+  "projects": {
+    "staging": "<your-staging-firebase-project-id>"
+  }
+}

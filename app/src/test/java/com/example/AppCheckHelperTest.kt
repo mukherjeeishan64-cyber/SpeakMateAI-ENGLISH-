@@ -71,4 +71,39 @@ class AppCheckHelperTest {
         assertTrue("recaptcha_site_key must exist", resId != 0)
         assertTrue("recaptcha_site_key must not be blank", context.getString(resId).isNotBlank())
     }
+
+    @Test
+    fun `sanitizeTechnicalErrorText preserves safe backend messages and scrubs secrets`() {
+        val fallback = "Generic fallback."
+        assertEquals(
+            "Your session has expired. Please sign in again.",
+            com.example.core.sanitizeTechnicalErrorText("Your session has expired. Please sign in again.", fallback)
+        )
+        assertEquals(
+            "An active One-Day Trial or Premium plan is required to use SpeakMate AI features.",
+            com.example.core.sanitizeTechnicalErrorText(
+                "An active One-Day Trial or Premium plan is required to use SpeakMate AI features.",
+                fallback
+            )
+        )
+        assertEquals(
+            "Daily AI fair-use limit reached (200/200). Resets at 00:00 UTC.",
+            com.example.core.sanitizeTechnicalErrorText(
+                "Daily AI fair-use limit reached (200/200). Resets at 00:00 UTC.",
+                fallback
+            )
+        )
+        assertEquals(
+            fallback,
+            com.example.core.sanitizeTechnicalErrorText("Your session has expired Bearer eyJhbGciOiJIUzI1NiJ9", fallback)
+        )
+        assertEquals(
+            fallback,
+            com.example.core.sanitizeTechnicalErrorText("Error code: 550e8400-e29b-41d4-a716-446655440000", fallback)
+        )
+        assertEquals(
+            fallback,
+            com.example.core.sanitizeTechnicalErrorText("PERMISSION_DENIED: Missing or insufficient permissions.", fallback)
+        )
+    }
 }

@@ -20,33 +20,54 @@ private const val DEBUG_SECRET_KEY = "com.google.firebase.appcheck.debug.DEBUG_S
 private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
 private val UUID_PATTERN = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", RegexOption.IGNORE_CASE)
 
+private val SAFE_USER_FACING_MESSAGES = listOf(
+    "your session has expired. please sign in again.",
+    "your session is no longer active. please sign in again.",
+    "please sign in again",
+    "an active one-day trial or premium plan",
+    "daily ai fair-use limit reached",
+    "your plan quota configuration",
+    "ai response could not be parsed",
+    "too many ai requests",
+    "ai service is temporarily unavailable",
+    "ai request timed out",
+    "unable to reach the ai server",
+    "unable to check ai usage right now"
+)
+
 fun sanitizeTechnicalErrorText(raw: String?, fallback: String): String {
     val text = raw?.trim().orEmpty()
     if (text.isBlank()) return fallback
     if (UUID_PATTERN.containsMatchIn(text)) return fallback
     val lower = text.lowercase()
+    val hasSecretPattern =
+        "bearer " in lower ||
+            "eyj" in lower ||
+            "api key" in lower ||
+            "apikey" in lower ||
+            "x-firebase" in lower ||
+            "com.google." in lower ||
+            "permission_denied" in lower ||
+            "missing or insufficient" in lower ||
+            "stacktrace" in lower ||
+            "code:" in lower
+    if (!hasSecretPattern && SAFE_USER_FACING_MESSAGES.any { lower.startsWith(it) }) {
+        return text
+    }
     val sensitive =
-        "token" in lower ||
+        hasSecretPattern ||
+            "token" in lower ||
             "debug" in lower ||
             "secret" in lower ||
             "appcheck" in lower ||
             "app check" in lower ||
             "attestation" in lower ||
-            "bearer " in lower ||
-            "eyj" in lower ||
             "credential" in lower ||
-            "x-firebase" in lower ||
-            "api key" in lower ||
-            "apikey" in lower ||
-            "permission_denied" in lower ||
-            "missing or insufficient" in lower ||
             "authinfo" in lower ||
             "firebase" in lower ||
-            "com.google." in lower ||
             "403" in lower ||
             "401" in lower ||
-            "internal error" in lower ||
-            "code:" in lower
+            "internal error" in lower
     return if (sensitive) fallback else text
 }
 

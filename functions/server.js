@@ -7,7 +7,19 @@ import {
   handleAdminManagePlan,
   handleAdminUpdateUserSubscription,
   handleAdminMarkRefund,
-  runExpireSubscriptions
+  runExpireSubscriptions,
+  handleGetAiUsage,
+  handleAiTutor,
+  handleAiVoiceCall,
+  handleAiAnimatedTutor,
+  handleAiFluencyXRay,
+  handleAiLessonGenerator,
+  handleAiTeacher,
+  handleAiTranslate,
+  handleAiTts,
+  handleRecordGamificationActivity,
+  handleSyncLeaderboard,
+  handleDeleteMyAccount
 } from "./handlers.js";
 
 const PORT = Math.max(1, Number(process.env.PORT) || 8080);
@@ -25,7 +37,21 @@ const ROUTES = {
   "/api/payments/famgateway/create-order": handleCreateFamOrder,
   "/api/payments/famgateway/status": handleVerifyFamOrder,
   "/api/payments/famgateway/webhook": handleFamgatewayWebhook,
-  "/api/payments/famgateway/subscription": handleCheckMySubscription
+  "/api/payments/famgateway/subscription": handleCheckMySubscription,
+  // Authenticated Gemini AI proxy routes
+  "/ai/usage": handleGetAiUsage,
+  "/ai/tutor": handleAiTutor,
+  "/ai/voice-call": handleAiVoiceCall,
+  "/ai/animated-tutor": handleAiAnimatedTutor,
+  "/ai/fluency-xray": handleAiFluencyXRay,
+  "/ai/lesson-generator": handleAiLessonGenerator,
+  "/ai/teacher": handleAiTeacher,
+  "/ai/translate": handleAiTranslate,
+  "/ai/tts": handleAiTts,
+  // Server-authoritative gamification & privacy account deletion routes
+  "/gamification/record-activity": handleRecordGamificationActivity,
+  "/gamification/sync-leaderboard": handleSyncLeaderboard,
+  "/account/delete": handleDeleteMyAccount
 };
 
 function readRawBody(req) {
@@ -86,7 +112,11 @@ const server = http.createServer(async (nodeReq, nodeRes) => {
   const res = adaptResponse(nodeRes);
 
   if (url.pathname === "/health" && nodeReq.method === "GET") {
-    res.status(200).json({ ok: true });
+    res.status(200).json({
+      ok: true,
+      paymentsConfigured: Boolean(String(process.env.FAMGATEWAY_API_KEY || "").trim()),
+      aiConfigured: Boolean(String(process.env.GEMINI_API_KEY || "").trim())
+    });
     return;
   }
 
@@ -103,6 +133,10 @@ const server = http.createServer(async (nodeReq, nodeRes) => {
       const contentType = String(nodeReq.headers["content-type"] || "").toLowerCase();
       if (contentType.includes("application/json")) {
         parsedBody = JSON.parse(rawBody.toString("utf8"));
+        if (parsedBody === null || typeof parsedBody !== "object" || Array.isArray(parsedBody)) {
+          res.status(400).json({ ok: false, error: "JSON body must be an object." });
+          return;
+        }
       }
     }
     const isStatusGetAlias =

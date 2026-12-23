@@ -37,7 +37,7 @@ data class UserProfile(
     val placementCompleted: Boolean = false,
     val leaderboardOptIn: Boolean = false,
     val premiumActive: Boolean = false,
-    val subscriptionTier: String = "FREE",
+    val subscriptionTier: String = "NONE",
     val subscriptionExpiresAt: Timestamp? = null,
     val activePlanId: String = "",
     val lastVerifiedOrderId: String = "",
@@ -239,11 +239,6 @@ data class ReportedProblem(
 @IgnoreExtraProperties
 data class AppConfig(
     @DocumentId val id: String = "",
-    val freeDailyAiLimit: Long = 8L,
-    val freeDailyLessonGeneratorLimit: Long = 2L,
-    val adsEnabledForFree: Boolean = true,
-    val monthlyPriceDisplay: String = "$7.99/month",
-    val yearlyPriceDisplay: String = "$59.99/year",
     val maintenanceMode: Boolean = false,
     val maintenanceMessage: String = "SpeakMate AI is undergoing scheduled improvements. Please check back shortly.",
     val tutorEnabled: Boolean = true,
@@ -272,6 +267,7 @@ data class AdminAccount(
     val userId: String = "",
     val label: String = "",
     val role: String = "STAFF",
+    val aiAccessAuthorized: Boolean = false,
     val grantedBy: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null
 )
@@ -301,9 +297,9 @@ data class UserSubscription(
     @DocumentId val id: String = "",
     val userId: String = "",
     val planId: String = "",
-    val planName: String = "Free",
-    val tier: String = "FREE",
-    val status: String = "FREE",
+    val planName: String = "No Active Plan",
+    val tier: String = "NONE",
+    val status: String = "NONE",
     val active: Boolean = false,
     val startedAt: Timestamp? = null,
     val expiresAt: Timestamp? = null,

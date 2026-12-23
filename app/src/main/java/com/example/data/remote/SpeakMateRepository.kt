@@ -71,10 +71,31 @@ class SpeakMateRepository(
         @Volatile
         private var cacheConfigured = false
 
+        private const val PROD_FIREBASE_PROJECT_ID = "gen-lang-client-0077075850"
+        private const val PROD_FIRESTORE_DATABASE_ID =
+            "ai-studio-android-speakmat-f373d787-6ab1-4bfe-bab9-29a3d6e0005a"
+
+        internal fun assertStagingFirebaseIsolation(
+            appEnv: String?,
+            projectId: String?,
+            databaseId: String?
+        ) {
+            if (!appEnv.orEmpty().trim().equals("staging", ignoreCase = true)) return
+            val cleanProject = projectId.orEmpty().trim()
+            val cleanDb = databaseId.orEmpty().trim()
+            if (cleanProject.isEmpty() || cleanProject == PROD_FIREBASE_PROJECT_ID) {
+                throw IllegalStateException("Staging build cannot connect to the production Firebase project.")
+            }
+            if (cleanDb.isEmpty() || cleanDb == PROD_FIRESTORE_DATABASE_ID) {
+                throw IllegalStateException("Staging build cannot connect to the production Firestore database.")
+            }
+        }
+
         private fun configureFirestoreInstance(appContext: Context): FirebaseFirestore {
-            val instance = FirebaseFirestore.getInstance(
-                appContext.getString(R.string.firestore_database_id)
-            )
+            val databaseId = appContext.getString(R.string.firestore_database_id)
+            val projectId = com.google.firebase.FirebaseApp.getInstance().options.projectId
+            assertStagingFirebaseIsolation(com.example.BuildConfig.APP_ENV, projectId, databaseId)
+            val instance = FirebaseFirestore.getInstance(databaseId)
             if (!cacheConfigured) {
                 synchronized(this) {
                     if (!cacheConfigured) {
@@ -186,7 +207,7 @@ class SpeakMateRepository(
                     "placementCompleted" to false,
                     "leaderboardOptIn" to false,
                     "premiumActive" to false,
-                    "subscriptionTier" to "FREE",
+                    "subscriptionTier" to "NONE",
                     "preferredVoiceName" to "",
                     "speechSpeed" to 1.0,
                     "reminderEnabled" to false,
@@ -246,133 +267,49 @@ class SpeakMateRepository(
         }
     }
 
-    suspend fun awardXpAndActivity(
-        xpDelta: Long,
-        extraSpeakingMinutes: Long = 0L,
-        knownProfile: UserProfile? = null,
-        extraIncrementFields: Map<String, Long> = emptyMap()
+    /**
+     * Records a learning activity through the trusted backend so clients can never
+     * directly manipulate XP, streaks, lesson counts, speaking minutes, placement status,
+     * or leaderboard rankings.
+     */
+    suspend fun recordActivity(
+        eventType: String,
+        entityId: String,
+        knownProfile: UserProfile? = null
     ): Result<Unit> {
-        var path = "users"
         return try {
             val uid = requireUserId()
-            path = "users/$uid"
-            val ref = db.collection("users").document(uid)
-            val today = todayIsoDate()
-            val profile = knownProfile ?: cache.getLastKnownProfile(uid)
-            val lastDate: String
-            val currentStreak: Long
-            val optIn: Boolean
-            val baseXp: Long
-            val username: String
-            val cefr: String
-
-            if (profile != null) {
-                FirestoreUsageMonitor.recordCacheHit("xp", path, 1)
-                lastDate = profile.lastActiveDate
-                currentStreak = profile.streakDays
-                optIn = profile.leaderboardOptIn
-                baseXp = profile.xp
-                username = profile.username.ifBlank { "Learner" }
-                cefr = profile.cefrLevel.ifBlank { "A1" }
-            } else {
-                val snap = ref.get().await()
-                FirestoreUsageMonitor.recordRead("xp", path, 1)
-                lastDate = snap.getString("lastActiveDate") ?: ""
-                currentStreak = snap.getLong("streakDays") ?: 1L
-                optIn = snap.getBoolean("leaderboardOptIn") ?: false
-                baseXp = snap.getLong("xp") ?: 0L
-                username = snap.getString("username") ?: "Learner"
-                cefr = snap.getString("cefrLevel") ?: "A1"
-            }
-
-            val newStreak = when {
-                lastDate == today -> currentStreak
-                lastDate.isBlank() -> 1L
-                else -> currentStreak + 1L
-            }
-            val safeXpDelta = xpDelta.coerceAtLeast(0L)
-            val updates = mutableMapOf<String, Any>(
-                "xp" to FieldValue.increment(safeXpDelta),
-                "streakDays" to newStreak,
-                "lastActiveDate" to today,
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            if (extraSpeakingMinutes > 0) {
-                updates["speakingMinutes"] = FieldValue.increment(extraSpeakingMinutes)
-            }
-            extraIncrementFields.forEach { (field, delta) ->
-                if (delta > 0L) updates[field] = FieldValue.increment(delta)
-            }
-            ref.update(updates).await()
-            FirestoreUsageMonitor.recordWrite("xp", path, 1)
-
-            // Keep cached profile diff-baseline synchronized without extra reads
-            profile?.let {
-                cache.setLastKnownProfile(
-                    uid,
-                    it.copy(
-                        xp = it.xp + safeXpDelta,
-                        streakDays = newStreak,
-                        lastActiveDate = today,
-                        speakingMinutes = it.speakingMinutes + extraSpeakingMinutes.coerceAtLeast(0L),
-                        lessonsCompletedCount = it.lessonsCompletedCount + (extraIncrementFields["lessonsCompletedCount"] ?: 0L)
+            val res = FamGatewayApiClient.recordGamificationActivity(eventType, entityId)
+            res.map { updated ->
+                val profile = knownProfile ?: cache.getLastKnownProfile(uid)
+                profile?.let {
+                    cache.setLastKnownProfile(
+                        uid,
+                        it.copy(
+                            xp = updated.xp,
+                            streakDays = updated.streakDays,
+                            lessonsCompletedCount = updated.lessonsCompletedCount,
+                            speakingMinutes = updated.speakingMinutes,
+                            placementCompleted = updated.placementCompleted
+                        )
                     )
-                )
+                }
+                Unit
             }
-
-            if (optIn) {
-                syncLeaderboardEntry(uid, username, cefr, baseXp + safeXpDelta, newStreak)
-            }
-            Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }
 
-    suspend fun syncLeaderboardEntry(
-        uid: String,
-        username: String,
-        cefrLevel: String,
-        xp: Long,
-        streakDays: Long
-    ): Result<Unit> {
-        val path = "leaderboard/$uid"
+    suspend fun syncLeaderboardEntry(): Result<Unit> {
         return try {
-            val activeUid = requireUserId()
-            check(activeUid == uid)
-            val cleanName = username.take(40).ifBlank { "Learner" }
-            val cleanXp = xp.coerceAtLeast(0L)
-            val cleanStreak = streakDays.coerceAtLeast(0L)
-            val snapshot = FirestoreCacheManager.LeaderboardSnapshot(
-                username = cleanName,
-                cefrLevel = cefrLevel,
-                xp = cleanXp,
-                streakDays = cleanStreak
-            )
-            if (!cache.shouldWriteLeaderboard(uid, snapshot)) {
-                FirestoreUsageMonitor.recordSkippedNoopWrite("leaderboard", path)
-                return Result.success(Unit)
-            }
-            db.collection("leaderboard").document(uid).set(
-                mapOf(
-                    "userId" to uid,
-                    "username" to cleanName,
-                    "cefrLevel" to cefrLevel,
-                    "xp" to cleanXp,
-                    "streakDays" to cleanStreak,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-            cache.markLeaderboardWritten(uid, snapshot)
-            FirestoreUsageMonitor.recordWrite("leaderboard", path, 1)
-            Result.success(Unit)
+            requireUserId()
+            FamGatewayApiClient.syncLeaderboard()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, path)
             Result.failure(e)
         }
     }
@@ -470,7 +407,7 @@ class SpeakMateRepository(
                     )
                 ).await()
                 FirestoreUsageMonitor.recordWrite("course", path, 1)
-                awardXpAndActivity(xpDelta = 35L, knownProfile = knownProfile)
+                recordActivity("LESSON_COMPLETED", safeId, knownProfile = knownProfile)
             } else {
                 docRef.set(
                     mapOf(
@@ -485,12 +422,7 @@ class SpeakMateRepository(
                     )
                 ).await()
                 FirestoreUsageMonitor.recordWrite("course", path, 1)
-                // Combined single user profile update instead of 2 separate writes
-                awardXpAndActivity(
-                    xpDelta = 35L,
-                    knownProfile = knownProfile,
-                    extraIncrementFields = mapOf("lessonsCompletedCount" to 1L)
-                )
+                recordActivity("LESSON_COMPLETED", safeId, knownProfile = knownProfile)
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -718,7 +650,8 @@ class SpeakMateRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
-            awardXpAndActivity(xpDelta = 50L, extraSpeakingMinutes = 1L)
+            val reportId = path.substringAfterLast('/')
+            recordActivity("FLUENCY_XRAY", reportId)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -799,7 +732,7 @@ class SpeakMateRepository(
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
-            awardXpAndActivity(xpDelta = 40L)
+            recordActivity("GENERATED_LESSON_COMPLETED", lessonId)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -844,7 +777,7 @@ class SpeakMateRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
-            awardXpAndActivity(xpDelta = (result.score / 2L).coerceAtLeast(15L))
+            recordActivity("ASSESSMENT_COMPLETED", docRef.id)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -886,24 +819,33 @@ class SpeakMateRepository(
         }
     }
 
-    suspend fun fetchCustomLessons(forceRefresh: Boolean = false): Result<List<CustomLesson>> {
-        if (!forceRefresh) {
-            cache.loadFreshCustomLessons()?.let {
-                FirestoreUsageMonitor.recordCacheHit("course", "custom_lessons", it.size.coerceAtLeast(1))
-                return Result.success(it)
+    suspend fun fetchCustomLessons(
+        forceRefresh: Boolean = false,
+        includeDrafts: Boolean = false
+    ): Result<List<CustomLesson>> {
+        if (!forceRefresh && !includeDrafts) {
+            cache.loadFreshCustomLessons()?.let { cached ->
+                val visible = cached.filter { it.published }
+                FirestoreUsageMonitor.recordCacheHit("course", "custom_lessons", visible.size.coerceAtLeast(1))
+                return Result.success(visible)
             }
         }
         return try {
-            val snap = db.collection("custom_lessons")
-                .limit(100)
-                .get()
-                .await()
+            val baseQuery = db.collection("custom_lessons")
+            val query = if (includeDrafts) {
+                baseQuery.limit(100)
+            } else {
+                baseQuery.whereEqualTo("published", true).limit(100)
+            }
+            val snap = query.get().await()
             FirestoreUsageMonitor.recordRead("course", "custom_lessons", snap.size())
             val items = snap.toObjects(
                 CustomLesson::class.java,
                 DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
             )
-            cache.saveCustomLessons(items)
+            if (!includeDrafts) {
+                cache.saveCustomLessons(items)
+            }
             Result.success(items)
         } catch (e: CancellationException) {
             throw e
@@ -1008,9 +950,12 @@ class SpeakMateRepository(
             }
             .wrapFirestoreFlow(OperationType.LIST, "announcements", userId)
 
-    fun observeCustomLessons(userId: String): Flow<List<CustomLesson>> =
-        db.collection("custom_lessons")
-            .limit(100)
+    fun observeCustomLessons(userId: String, includeDrafts: Boolean = false): Flow<List<CustomLesson>> =
+        (if (includeDrafts) {
+            db.collection("custom_lessons").limit(100)
+        } else {
+            db.collection("custom_lessons").whereEqualTo("published", true).limit(100)
+        })
             .snapshots()
             .map { snap ->
                 snap.toObjects(
@@ -1262,8 +1207,8 @@ class SpeakMateRepository(
     ): Result<Unit> {
         val docRef = db.collection("users").document(targetUid)
         val validTier = subscriptionTier.uppercase().takeIf {
-            it in setOf("FREE", "PREMIUM_WEEKLY", "PREMIUM_MONTHLY", "PREMIUM_YEARLY")
-        } ?: if (premiumActive) "PREMIUM_MONTHLY" else "FREE"
+            it in setOf("NONE", "TRIAL_1DAY", "PREMIUM_WEEKLY", "PREMIUM_MONTHLY", "PREMIUM_YEARLY")
+        } ?: if (premiumActive) "PREMIUM_MONTHLY" else "NONE"
         val validCefr = cefrLevel.uppercase().takeIf {
             it in setOf("A1", "A2", "B1", "B2", "C1", "C2")
         } ?: "A1"
@@ -1304,10 +1249,10 @@ class SpeakMateRepository(
                 val currentSnap = docRef.get().await()
                 FirestoreUsageMonitor.recordRead("admin", docRef.path, 1)
                 curActive = currentSnap.getBoolean("premiumActive") ?: false
-                curTier = currentSnap.getString("subscriptionTier") ?: "FREE"
+                curTier = currentSnap.getString("subscriptionTier") ?: "NONE"
             }
-            val nextActive = validTier != "FREE" && premiumActive
-            val nextTier = if (nextActive) validTier else "FREE"
+            val nextActive = validTier != "NONE" && premiumActive
+            val nextTier = if (nextActive) validTier else "NONE"
             if (curActive != nextActive || curTier != nextTier) {
                 val res = FamGatewayApiClient.adminUpdateUserSubscription(targetUid, nextTier)
                 if (res.isFailure) return res
@@ -1328,8 +1273,8 @@ class SpeakMateRepository(
         durationDays: Int = 0
     ): Result<Unit> {
         val validTier = tier.uppercase().takeIf {
-            it in setOf("FREE", "PREMIUM_WEEKLY", "PREMIUM_MONTHLY", "PREMIUM_YEARLY")
-        } ?: "FREE"
+            it in setOf("NONE", "TRIAL_1DAY", "PREMIUM_WEEKLY", "PREMIUM_MONTHLY", "PREMIUM_YEARLY")
+        } ?: "NONE"
         return try {
             requireUserId()
             assertCanModerateTarget(targetUid)
@@ -1763,11 +1708,6 @@ class SpeakMateRepository(
             requireUserId()
             docRef.set(
                 mapOf(
-                    "freeDailyAiLimit" to config.freeDailyAiLimit.coerceIn(1L, 100L),
-                    "freeDailyLessonGeneratorLimit" to config.freeDailyLessonGeneratorLimit.coerceIn(1L, 50L),
-                    "adsEnabledForFree" to config.adsEnabledForFree,
-                    "monthlyPriceDisplay" to config.monthlyPriceDisplay.trim().take(40).ifBlank { "$7.99/month" },
-                    "yearlyPriceDisplay" to config.yearlyPriceDisplay.trim().take(40).ifBlank { "$59.99/year" },
                     "maintenanceMode" to config.maintenanceMode,
                     "maintenanceMessage" to config.maintenanceMessage.trim().take(400)
                         .ifBlank { "SpeakMate AI is undergoing scheduled improvements. Please check back shortly." },
@@ -1868,23 +1808,12 @@ class SpeakMateRepository(
         return try {
             val uid = requireUserId()
             check(uid == userId)
-            val userRef = db.collection("users").document(uid)
-            val subCollections = listOf(
-                "lesson_progress",
-                "saved_words",
-                "tutor_sessions",
-                "fluency_reports",
-                "generated_lessons",
-                "test_results"
-            )
-            for (sub in subCollections) {
-                deleteSubCollectionBatched(userRef, sub)
+            val res = FamGatewayApiClient.deleteMyAccount()
+            if (res.isSuccess) {
+                FirestoreUsageMonitor.recordDelete("delete", "users/$uid", 1)
+                cache.clearAll()
             }
-            db.collection("leaderboard").document(uid).delete().await()
-            userRef.delete().await()
-            FirestoreUsageMonitor.recordDelete("delete", "users/$uid", 2)
-            cache.clearAll()
-            Result.success(Unit)
+            res
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1911,7 +1840,11 @@ class SpeakMateRepository(
                 SubscriptionPlan::class.java,
                 DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
             ).sortedBy { it.sortOrder }
-            cache.saveSubscriptionPlans(items)
+            if (items.isNotEmpty()) {
+                cache.saveSubscriptionPlans(items)
+            } else {
+                cache.invalidate(FirestoreCacheManager.KEY_SUBSCRIPTION_PLANS)
+            }
             Result.success(items)
         } catch (e: CancellationException) {
             throw e
