@@ -6,7 +6,7 @@
   "description": "Portable Node.js & Cloud Functions (2nd Gen) backend for SpeakMate AI FamGateway UPI subscriptions",
   "main": "index.js",
   "engines": {
-    "node": "20"
+    "node": "20.x"
   },
   "dependencies": {
     "firebase-admin": "^12.7.0",
@@ -14,7 +14,7 @@
   },
   "scripts": {
     "start": "node server.js",
-    "test": "node --test core.test.js aiService.test.js handlers.test.js",
+    "test": "node --test core.test.js aiService.test.js gamificationService.test.js handlers.test.js server.test.js",
     "deploy": "firebase deploy --only functions,firestore:rules"
   }
 }

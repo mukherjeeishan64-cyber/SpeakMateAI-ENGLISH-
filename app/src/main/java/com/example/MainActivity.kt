@@ -27,7 +27,9 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
@@ -35,8 +37,10 @@ import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PauseCircle
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.RecordVoiceOver
@@ -50,6 +54,7 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -963,10 +968,25 @@ private fun SpeakMatePaywallShell(
     snackbarHostState: SnackbarHostState,
     onSignOut: () -> Unit
 ) {
-    var selectedTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Plans & Billing, 1 = Profile & Support
-    BackHandler(enabled = selectedTab != 0) {
-        selectedTab = 0
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Paywall / Plans, 1 = Profile & Support
+    var showPlans by rememberSaveable { mutableStateOf(false) }
+    BackHandler(enabled = showPlans || selectedTab != 0) {
+        if (selectedTab != 0) {
+            selectedTab = 0
+        } else {
+            showPlans = false
+        }
     }
+
+    val plansState by viewModel.subscriptionPlansState.collectAsStateWithLifecycle()
+    val mySubState by viewModel.mySubscriptionState.collectAsStateWithLifecycle()
+    val mySub = (mySubState as? com.example.ui.viewmodel.UiState.Success)?.data
+    val publishedPlans = (plansState as? com.example.ui.viewmodel.UiState.Success)?.data
+        ?.filter { it.isPublished }
+        .orEmpty()
+    val plansLoaded = plansState is com.example.ui.viewmodel.UiState.Success
+    val hasPublishedPlans = publishedPlans.isNotEmpty()
+    val trialUsed = mySub?.trialUsed == true
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 720.dp
@@ -996,7 +1016,7 @@ private fun SpeakMatePaywallShell(
                                 selected = selectedTab == 0,
                                 onClick = { selectedTab = 0 },
                                 icon = { Icon(Icons.Default.WorkspacePremium, contentDescription = "Plans & Billing") },
-                                label = { Text("Plans & Billing") },
+                                label = { Text(if (showPlans) "Plans" else "Paywall") },
                                 modifier = Modifier.testTag("paywall_nav_plans")
                             )
                             NavigationBarItem(
@@ -1031,7 +1051,7 @@ private fun SpeakMatePaywallShell(
                                 selected = selectedTab == 0,
                                 onClick = { selectedTab = 0 },
                                 icon = { Icon(Icons.Default.WorkspacePremium, contentDescription = "Plans & Billing") },
-                                label = { Text("Plans") },
+                                label = { Text(if (showPlans) "Plans" else "Paywall") },
                                 modifier = Modifier.testTag("paywall_nav_plans")
                             )
                             NavigationRailItem(
@@ -1047,20 +1067,161 @@ private fun SpeakMatePaywallShell(
 
                 Box(modifier = Modifier.weight(1f).fillMaxSize()) {
                     if (selectedTab == 0) {
-                        SubscriptionPlansScreen(
-                            viewModel = viewModel,
-                            billingManager = billingManager,
-                            adManager = adManager,
-                            isPaywallMode = true,
-                            onSignOut = onSignOut
-                        )
+                        if (!showPlans) {
+                            PaywallIntroScreen(
+                                plansLoaded = plansLoaded,
+                                hasPublishedPlans = hasPublishedPlans,
+                                trialUsed = trialUsed,
+                                onViewPlans = { showPlans = true },
+                                onSignOut = onSignOut
+                            )
+                        } else {
+                            SubscriptionPlansScreen(
+                                viewModel = viewModel,
+                                billingManager = billingManager,
+                                adManager = adManager,
+                                isPaywallMode = true,
+                                onSignOut = onSignOut,
+                                onBack = { showPlans = false }
+                            )
+                        }
                     } else {
                         ProfileSettingsScreen(
                             viewModel = viewModel,
-                            onOpenSubscription = { selectedTab = 0 },
+                            onOpenSubscription = {
+                                showPlans = true
+                                selectedTab = 0
+                            },
                             onOpenAdmin = { }
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PaywallIntroScreen(
+    plansLoaded: Boolean,
+    hasPublishedPlans: Boolean,
+    trialUsed: Boolean,
+    onViewPlans: () -> Unit,
+    onSignOut: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        ClayCard(
+            cornerRadius = 30.dp,
+            shadowElevation = 14.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 460.dp)
+                .testTag("paywall_intro_card")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                ClayIconOrb(
+                    icon = Icons.Default.Lock,
+                    contentDescription = "Premium access required",
+                    accentColor = Sapphire800,
+                    size = 64.dp
+                )
+                Text(
+                    "Unlock SpeakMate AI",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.ExtraBold,
+                    textAlign = TextAlign.Center
+                )
+                Text(
+                    "An active One-Day Trial or Monthly Premium subscription is required to access all learning content, including static lessons, AI Tutor, speaking practice, and fluency analysis.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(
+                        "120+ structured A1–C2 English lessons",
+                        "Real-time AI Speaking Tutor & Bengali Coach",
+                        "Live Voice Call & 60s Fluency X-Ray",
+                        "Grammar Master, Vocabulary & Reading Lab"
+                    ).forEach { feature ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.CheckCircle,
+                                contentDescription = null,
+                                tint = Emerald500,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(feature, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+
+                if (plansLoaded && !hasPublishedPlans) {
+                    ClayCard(
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                        cornerRadius = 16.dp,
+                        shadowElevation = 2.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            "Plans Temporarily Unavailable. Purchasing is safely disabled until a plan is published.",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(12.dp),
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                } else {
+                    Text(
+                        if (trialUsed) {
+                            "Monthly Premium starts at ₹99 / 30 days • No auto-debit."
+                        } else {
+                            "New accounts can try ₹1 for 1 day (one-time) or start Monthly Premium at ₹99 / 30 days."
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Sapphire800,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center
+                    )
+                }
+
+                ClayButton(
+                    text = "View Plans",
+                    containerColor = Sapphire800,
+                    contentColor = Color.White,
+                    onClick = onViewPlans,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("paywall_view_plans_button")
+                )
+
+                OutlinedButton(
+                    onClick = onSignOut,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("paywall_intro_sign_out_button")
+                ) {
+                    Text("Sign Out")
                 }
             }
         }

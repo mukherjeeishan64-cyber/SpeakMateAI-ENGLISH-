@@ -403,16 +403,16 @@ fun SubscriptionStatusBannerCard(
     subscription: UserSubscription?,
     onRefresh: () -> Unit
 ) {
-    val expiresMs = subscription?.expiresAt?.toDate()?.time ?: profile.subscriptionExpiresAt?.toDate()?.time
+    val expiresMs = subscription?.effectiveEndDate?.toDate()?.time ?: profile.subscriptionExpiresAt?.toDate()?.time
     val candidateTier = subscription?.tier?.takeIf { it.isNotBlank() } ?: profile.subscriptionTier
     val isPaidTier = candidateTier.uppercase() in setOf(
         "TRIAL_1DAY", "PREMIUM_WEEKLY", "PREMIUM_MONTHLY", "PREMIUM_YEARLY"
     )
-    val isActive = (subscription?.active ?: profile.premiumActive) &&
+    val isActive = (subscription?.isEffectivelyActive ?: profile.premiumActive) &&
         isPaidTier &&
         (expiresMs == null || expiresMs > System.currentTimeMillis())
     val activeTier = if (isActive) candidateTier else "NONE"
-    val wasTrial = !isActive && candidateTier.equals("TRIAL_1DAY", ignoreCase = true)
+    val wasTrial = !isActive && (candidateTier.equals("TRIAL_1DAY", ignoreCase = true) || subscription?.trialUsed == true)
     val daysLeft = if (isActive && expiresMs != null) {
         ((expiresMs - System.currentTimeMillis()) / (24L * 60L * 60L * 1000L)).coerceAtLeast(0L)
     } else 0L
@@ -482,9 +482,10 @@ fun ActivePlanCard(
     plan: SubscriptionPlan,
     isCurrentPlan: Boolean,
     isBusy: Boolean,
+    purchaseEnabled: Boolean = true,
     onSubscribe: (SubscriptionPlan) -> Unit
 ) {
-    val isTrial = plan.tier.equals("TRIAL_1DAY", ignoreCase = true)
+    val isTrial = plan.isTrialPlan
     val isBest = plan.tier.equals("PREMIUM_YEARLY", ignoreCase = true) ||
         plan.badge.contains("Best", ignoreCase = true)
     val accent = when {
@@ -566,7 +567,7 @@ fun ActivePlanCard(
                 )
             }
 
-            plan.benefits.take(7).forEach { benefit ->
+            plan.effectiveFeatures.take(7).forEach { benefit ->
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(
                         Icons.Default.CheckCircle,
@@ -583,16 +584,19 @@ fun ActivePlanCard(
             }
 
             val paymentsEnabled = com.example.data.remote.FamGatewayApiClient.isPaymentsEnabled()
+            val canPurchase = paymentsEnabled && purchaseEnabled && !isBusy && plan.isPublished
             ClayButton(
                 text = when {
+                    !plan.isPublished -> "Plans Temporarily Unavailable"
                     !paymentsEnabled -> "Checkout Paused (Merchant Setup Pending)"
+                    !purchaseEnabled -> "Purchase Unavailable"
                     isTrial -> "Start ${formatInr(plan.priceInr)} Trial via UPI"
                     isCurrentPlan -> "Extend ${plan.name} via UPI"
                     else -> "Subscribe — ${formatInr(plan.priceInr)} via UPI"
                 },
                 containerColor = accent,
                 contentColor = if (isBest) Sapphire950 else Color.White,
-                enabled = paymentsEnabled && !isBusy && plan.active,
+                enabled = canPurchase,
                 onClick = { onSubscribe(plan) },
                 modifier = Modifier
                     .fillMaxWidth()
@@ -650,8 +654,19 @@ fun PlansUnavailableCard(message: String) {
             )
             Text(message, style = MaterialTheme.typography.bodyMedium)
             Text(
-                "Purchasing is safely disabled until at least one active plan is available. Existing subscribers keep their valid access.",
+                "Purchasing is safely disabled until at least one published plan is available. Existing subscribers keep their valid access.",
                 style = MaterialTheme.typography.labelSmall
+            )
+            Spacer(Modifier.height(4.dp))
+            ClayButton(
+                text = "Purchase Disabled",
+                containerColor = MaterialTheme.colorScheme.outline,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                enabled = false,
+                onClick = {},
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("plans_unavailable_disabled_button")
             )
         }
     }
@@ -669,7 +684,7 @@ fun PaymentSecurityNoteCard() {
             Column {
                 Text("Server-Verified UPI Payments", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 Text(
-                    "Powered by FamGateway UPI. Prepaid passes never auto-debit your bank. Refunds are handled manually by support (ishanmukherjee60@gmail.com).",
+                    "Powered by FamGateway UPI. Prepaid passes never auto-debit your bank. To protect your account, merchant keys and subscription activation stay server-verified (never inside the app). Refunds are handled manually by support (ishanmukherjee60@gmail.com).",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

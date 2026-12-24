@@ -303,6 +303,50 @@
         "expiresAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "orderId", "status", "expiresAt"]
+    },
+    "Plan": {
+      "title": "Plan",
+      "description": "Spark-compatible subscription plan published or unpublished directly by Primary Admin in Firestore.",
+      "type": "object",
+      "properties": {
+        "planId": { "type": "string" },
+        "name": { "type": "string" },
+        "tier": { "type": "string", "enum": ["TRIAL_1DAY", "PREMIUM_WEEKLY", "PREMIUM_MONTHLY", "PREMIUM_YEARLY"] },
+        "priceInr": { "type": "number" },
+        "durationDays": { "type": "integer" },
+        "badge": { "type": "string" },
+        "description": { "type": "string" },
+        "features": { "type": "array" },
+        "benefits": { "type": "array" },
+        "fairUseDailyAiLimit": { "type": "integer" },
+        "sortOrder": { "type": "integer" },
+        "isTrial": { "type": "boolean" },
+        "published": { "type": "boolean" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["planId", "name", "tier", "priceInr", "durationDays", "published", "createdAt", "updatedAt"]
+    },
+    "UserSubscriptionRecord": {
+      "title": "UserSubscriptionRecord",
+      "description": "Authoritative subscription status and one-time ₹1 trial usage flag keyed by Firebase UID (read-only for users; written by Primary Admin or verified payment backend).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "planId": { "type": "string" },
+        "planName": { "type": "string" },
+        "tier": { "type": "string", "enum": ["NONE", "TRIAL_1DAY", "PREMIUM_WEEKLY", "PREMIUM_MONTHLY", "PREMIUM_YEARLY"] },
+        "status": { "type": "string", "enum": ["active", "inactive", "expired", "pending", "failed"] },
+        "startDate": { "type": "string", "format": "date-time" },
+        "endDate": { "type": "string", "format": "date-time" },
+        "trialUsed": { "type": "boolean" },
+        "lastOrderId": { "type": "string" },
+        "lastAmountInr": { "type": "number" },
+        "lastUtr": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "planId", "tier", "status", "trialUsed", "updatedAt"]
     }
   },
   "firestore": {
@@ -369,6 +413,14 @@
     "/pending_trial_locks/{userId}": {
       "schema": { "$ref": "#/entities/PendingTrialLock" },
       "description": "Server-only lock preventing concurrent pending ₹1 trial orders."
+    },
+    "/plans/{planId}": {
+      "schema": { "$ref": "#/entities/Plan" },
+      "description": "Subscription plans published or unpublished directly by Primary Admin on Spark plan."
+    },
+    "/user_subscriptions/{userId}": {
+      "schema": { "$ref": "#/entities/UserSubscriptionRecord" },
+      "description": "Per-user subscription entitlement (status, planId, startDate, endDate, trialUsed)."
     }
   }
 }

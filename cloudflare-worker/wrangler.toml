@@ -1,0 +1,34 @@
+# SpeakMate AI — Cloudflare Workers Configuration (Free Plan Compatible)
+# NEVER put secrets here (no API keys, no service account JSON).
+# Set secrets via Cloudflare Dashboard -> Workers & Pages -> Settings -> Variables and Secrets (Encrypt/Secret)
+# or via CLI: `wrangler secret put <NAME>`.
+
+name = "speakmate-ai-backend"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[triggers]
+# Replaces setInterval / Cloud Functions onSchedule for subscription & order expiry
+crons = ["*/15 * * * *"]
+
+[vars]
+APP_ENV = "production"
+PAYMENTS_ENABLED = "false"
+ALLOW_LOCALHOST_CORS = "false"
+PRIMARY_ADMIN_EMAIL = "ishanmukherjee60@gmail.com"
+FIRESTORE_DATABASE_ID = "ai-studio-android-speakmat-f373d787-6ab1-4bfe-bab9-29a3d6e0005a"
+GEMINI_FAST_MODEL = "gemini-3.5-flash-lite"
+GEMINI_DEEP_MODEL = "gemini-4-hydrogen"
+GEMINI_TTS_MODEL = "gemini-3.8-flash-tts"
+ALLOWED_ORIGINS = "https://gen-lang-client-0077075850.web.app,https://gen-lang-client-0077075850.firebaseapp.com"
+TRIAL_ELIGIBILITY_CUTOFF_ISO = "2026-12-22T06:00:00Z"
+# Optional: set after your *.workers.dev URL is assigned:
+# PUBLIC_BACKEND_BASE_URL = "https://speakmate-ai-backend.<subdomain>.workers.dev"
+# FAMGATEWAY_WEBHOOK_URL = "https://speakmate-ai-backend.<subdomain>.workers.dev/api/payments/famgateway/webhook"
+# ADMIN_DAILY_AI_LIMIT = ""
+#
+# Required encrypted SECRETS (add ONLY in Cloudflare Dashboard, NEVER here):
+# - FIREBASE_SERVICE_ACCOUNT_JSON
+# - GEMINI_API_KEY
+# - FAMGATEWAY_API_KEY (required only when PAYMENTS_ENABLED = "true")

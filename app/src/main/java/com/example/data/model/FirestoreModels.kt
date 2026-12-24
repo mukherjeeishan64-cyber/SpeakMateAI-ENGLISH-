@@ -283,13 +283,27 @@ data class SubscriptionPlan(
     val durationDays: Long = 30L,
     val badge: String = "",
     val description: String = "",
+    val features: List<String> = emptyList(),
     val benefits: List<String> = emptyList(),
     val fairUseDailyAiLimit: Long = 200L,
     val sortOrder: Long = 0L,
+    @get:com.google.firebase.firestore.PropertyName("isTrial")
+    @field:com.google.firebase.firestore.PropertyName("isTrial")
+    val isTrial: Boolean = false,
+    val published: Boolean? = null,
     val active: Boolean = true,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    val isPublished: Boolean
+        get() = published ?: active
+
+    val effectiveFeatures: List<String>
+        get() = features.ifEmpty { benefits }
+
+    val isTrialPlan: Boolean
+        get() = isTrial || tier.equals("TRIAL_1DAY", ignoreCase = true)
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -299,10 +313,13 @@ data class UserSubscription(
     val planId: String = "",
     val planName: String = "No Active Plan",
     val tier: String = "NONE",
-    val status: String = "NONE",
+    val status: String = "inactive",
     val active: Boolean = false,
+    val startDate: Timestamp? = null,
+    val endDate: Timestamp? = null,
     val startedAt: Timestamp? = null,
     val expiresAt: Timestamp? = null,
+    val trialUsed: Boolean = false,
     val lastOrderId: String = "",
     val lastAmountInr: Double = 0.0,
     val lastPaidAmountInr: Double? = null,
@@ -310,6 +327,15 @@ data class UserSubscription(
     val fairUseDailyAiLimit: Long = 200L,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
+    val effectiveStartDate: Timestamp?
+        get() = startDate ?: startedAt
+
+    val effectiveEndDate: Timestamp?
+        get() = endDate ?: expiresAt
+
+    val isEffectivelyActive: Boolean
+        get() = (status.equals("active", ignoreCase = true) || active)
+
     val effectiveLastPaidAmountInr: Double
         get() = lastPaidAmountInr?.takeIf { it > 0.0 } ?: lastAmountInr
 }

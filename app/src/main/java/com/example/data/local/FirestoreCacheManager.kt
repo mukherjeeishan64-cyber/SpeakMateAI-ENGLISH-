@@ -446,10 +446,13 @@ class FirestoreCacheManager(
                     .put("durationDays", p.durationDays)
                     .put("badge", p.badge)
                     .put("description", p.description)
-                    .put("benefits", JSONArray(p.benefits))
+                    .put("benefits", JSONArray(p.effectiveFeatures))
+                    .put("features", JSONArray(p.effectiveFeatures))
                     .put("fairUseDailyAiLimit", p.fairUseDailyAiLimit)
                     .put("sortOrder", p.sortOrder)
-                    .put("active", p.active)
+                    .put("isTrial", p.isTrialPlan)
+                    .put("published", p.isPublished)
+                    .put("active", p.isPublished)
             )
         }
         putRawJson(KEY_SUBSCRIPTION_PLANS, arr.toString(), CATALOG_TTL_MS)
@@ -463,21 +466,28 @@ class FirestoreCacheManager(
             buildList {
                 for (i in 0 until arr.length()) {
                     val o = arr.getJSONObject(i)
-                    val bArr = o.optJSONArray("benefits") ?: JSONArray()
+                    val fArr = o.optJSONArray("features") ?: o.optJSONArray("benefits") ?: JSONArray()
+                    val bArr = o.optJSONArray("benefits") ?: fArr
+                    val published = if (o.has("published")) o.optBoolean("published", true) else o.optBoolean("active", true)
+                    val tier = o.optString("tier", "PREMIUM_MONTHLY")
+                    val isTrial = if (o.has("isTrial")) o.optBoolean("isTrial", false) else tier.equals("TRIAL_1DAY", ignoreCase = true)
                     add(
                         SubscriptionPlan(
                             id = o.optString("id"),
                             planId = o.optString("planId"),
                             name = o.optString("name"),
-                            tier = o.optString("tier", "PREMIUM_MONTHLY"),
+                            tier = tier,
                             priceInr = o.optDouble("priceInr", 0.0),
                             durationDays = o.optLong("durationDays", 30L),
                             badge = o.optString("badge"),
                             description = o.optString("description"),
                             benefits = List(bArr.length()) { bArr.optString(it) },
+                            features = List(fArr.length()) { fArr.optString(it) },
                             fairUseDailyAiLimit = o.optLong("fairUseDailyAiLimit", 200L),
                             sortOrder = o.optLong("sortOrder", 0L),
-                            active = o.optBoolean("active", true)
+                            isTrial = isTrial,
+                            published = published,
+                            active = published
                         )
                     )
                 }

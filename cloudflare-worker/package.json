@@ -1,0 +1,14 @@
+{
+  "name": "speakmate-ai-cloudflare-worker",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Cloudflare Workers backend for SpeakMate AI (FamGateway payments, Firebase Auth/Firestore REST, server-side Gemini AI proxy, gamification, and Cron expiry).",
+  "main": "src/index.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  }
+}

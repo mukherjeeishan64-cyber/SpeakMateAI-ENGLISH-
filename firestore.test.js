@@ -809,3 +809,145 @@ test("Maximum-capacity Firestore lists succeed while over-limit, over-length, an
   );
 });
 
+test("Spark plans collection allows public read and Primary Admin publish/unpublish/delete while blocking non-admins and staff", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const staffDb = testEnv.authenticatedContext(STAFF_UID).firestore();
+  const adminDb = primaryAdminDb();
+  const now = new Date(Date.now() - 2000);
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("admins").doc(STAFF_UID).set({
+      userId: STAFF_UID,
+      role: "STAFF",
+      aiAccessAuthorized: false,
+    });
+  });
+
+  const monthlyPlan = {
+    planId: "monthly",
+    name: "Monthly Premium",
+    tier: "PREMIUM_MONTHLY",
+    priceInr: 99,
+    durationDays: 30,
+    badge: "Most Popular",
+    description: "Full access for 30 days.",
+    features: ["120+ lessons", "AI Tutor", "Fluency X-Ray"],
+    fairUseDailyAiLimit: 250,
+    sortOrder: 3,
+    isTrial: false,
+    published: true,
+    active: true,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  // Non-admin & staff cannot create plans
+  await assertFails(unauthDb.collection("plans").doc("monthly").set(monthlyPlan));
+  await assertFails(aliceDb.collection("plans").doc("monthly").set(monthlyPlan));
+  await assertFails(staffDb.collection("plans").doc("monthly").set(monthlyPlan));
+
+  // Primary Admin can create, read, unpublish ALL plans, re-publish, and delete directly on Spark
+  await assertSucceeds(adminDb.collection("plans").doc("monthly").set(monthlyPlan));
+  await assertSucceeds(unauthDb.collection("plans").doc("monthly").get());
+  await assertSucceeds(aliceDb.collection("plans").get());
+
+  // Non-admin & staff cannot modify or delete plans
+  await assertFails(aliceDb.collection("plans").doc("monthly").update({ priceInr: 1, updatedAt: new Date(Date.now() - 1000) }));
+  await assertFails(staffDb.collection("plans").doc("monthly").update({ published: false, active: false, updatedAt: new Date(Date.now() - 1000) }));
+  await assertFails(aliceDb.collection("plans").doc("monthly").delete());
+
+  // Primary Admin CAN unpublish the last/only plan (triggers "Plans Temporarily Unavailable")
+  await assertSucceeds(
+    adminDb.collection("plans").doc("monthly").update({
+      published: false,
+      active: false,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  // Primary Admin CAN delete the plan
+  await assertSucceeds(adminDb.collection("plans").doc("monthly").delete());
+
+  // Invalid plan payload rejected even for Primary Admin
+  await assertFails(
+    adminDb.collection("plans").doc("bad_plan").set({
+      ...monthlyPlan,
+      planId: "bad_plan",
+      priceInr: 0,
+    })
+  );
+});
+
+test("Spark user_subscriptions gates learning access, blocks user self-activation, and prevents resetting trialUsed", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const staffDb = testEnv.authenticatedContext(STAFF_UID).firestore();
+  const adminDb = primaryAdminDb();
+  const now = new Date(Date.now() - 2000);
+  const future = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+  const past = new Date(Date.now() - 60 * 1000);
+
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validProfile(ALICE_UID)));
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("admins").doc(STAFF_UID).set({
+      userId: STAFF_UID,
+      role: "STAFF",
+      aiAccessAuthorized: false,
+    });
+  });
+
+  const activeTrialSub = {
+    userId: ALICE_UID,
+    planId: "trial_1day",
+    planName: "One-Day Trial",
+    tier: "TRIAL_1DAY",
+    status: "active",
+    startDate: now,
+    endDate: future,
+    trialUsed: true,
+    updatedAt: now,
+  };
+
+  // Unauthenticated, owner, other user, and staff CANNOT self-write active subscription
+  await assertFails(unauthDb.collection("user_subscriptions").doc(ALICE_UID).set(activeTrialSub));
+  await assertFails(aliceDb.collection("user_subscriptions").doc(ALICE_UID).set(activeTrialSub));
+  await assertFails(bobDb.collection("user_subscriptions").doc(ALICE_UID).set(activeTrialSub));
+  await assertFails(staffDb.collection("user_subscriptions").doc(ALICE_UID).set(activeTrialSub));
+
+  // Without active user_subscriptions, Alice cannot write learning progress
+  await assertFails(aliceDb.collection("users").doc(ALICE_UID).collection("lesson_progress").doc("l1").set(validLessonProgress("l1")));
+
+  // Primary Admin (or trusted server Admin SDK) writes active trial record with trialUsed = true
+  await assertSucceeds(adminDb.collection("user_subscriptions").doc(ALICE_UID).set(activeTrialSub));
+
+  // Owner & staff can read; other users & unauthenticated cannot; owner cannot list all
+  await assertSucceeds(aliceDb.collection("user_subscriptions").doc(ALICE_UID).get());
+  await assertSucceeds(staffDb.collection("user_subscriptions").get());
+  await assertFails(aliceDb.collection("user_subscriptions").get());
+  await assertFails(bobDb.collection("user_subscriptions").doc(ALICE_UID).get());
+  await assertFails(unauthDb.collection("user_subscriptions").doc(ALICE_UID).get());
+
+  // Active user_subscriptions unlocks learning writes
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("lesson_progress").doc("l1").set(validLessonProgress("l1")));
+
+  // trialUsed CANNOT be reset from true back to false even by Primary Admin
+  await assertFails(
+    adminDb.collection("user_subscriptions").doc(ALICE_UID).update({
+      trialUsed: false,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Expired user_subscriptions blocks new learning writes
+  await assertSucceeds(
+    adminDb.collection("user_subscriptions").doc(ALICE_UID).update({
+      status: "expired",
+      endDate: past,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(aliceDb.collection("users").doc(ALICE_UID).collection("lesson_progress").doc("l2").set(validLessonProgress("l2")));
+  // Read-only history remains accessible
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("lesson_progress").doc("l1").get());
+});

@@ -9,7 +9,7 @@ import {
 const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
 const DEFAULT_FAST_MODEL = "gemini-3.5-flash-lite";
 const DEFAULT_DEEP_MODEL = "gemini-4-hydrogen";
-const DEFAULT_TTS_MODEL = "gemini-3.1-flash-tts-preview";
+const DEFAULT_TTS_MODEL = "gemini-3.8-flash-tts";
 const ALLOWED_VOICES = new Set(["Kore", "Puck", "Aoede", "Charon", "Fenrir"]);
 const ALLOWED_COACH_STYLES = new Set(["ADVANCED_COACH", "INTERVIEW_PRO", "FRIENDLY_MENTOR"]);
 const ALLOWED_CEFR = new Set(["A1", "A2", "B1", "B2", "C1", "C2"]);

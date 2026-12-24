@@ -309,12 +309,13 @@ export function createPaymentService({
       const isTrial = order.tier === TRIAL_TIER;
       const userRef = db.collection("users").doc(order.uid);
       const subRef = db.collection("subscriptions").doc(order.uid);
+      const userSubRef = db.collection("user_subscriptions").doc(order.uid);
       const claimRef = db.collection("trial_claims").doc(order.uid);
       const lockRef = isTrial
         ? db.collection("pending_trial_locks").doc(order.uid)
         : (order.planId ? db.collection("pending_plan_locks").doc(`${order.uid}_${order.planId}`) : null);
 
-      const reads = [tx.get(userRef), tx.get(subRef)];
+      const reads = [tx.get(userRef), tx.get(subRef), tx.get(userSubRef)];
       if (isTrial) {
         reads.push(tx.get(claimRef));
       }
@@ -324,7 +325,8 @@ export function createPaymentService({
       const results = await Promise.all(reads);
       const userSnap = results[0];
       const subSnap = results[1];
-      let idx = 2;
+      const userSubSnap = results[2];
+      let idx = 3;
       const claimSnap = isTrial ? results[idx++] : null;
       const lockSnap = lockRef ? results[idx++] : null;
 
@@ -430,6 +432,12 @@ export function createPaymentService({
         tx.delete(lockRef);
       }
 
+      const existingStartDate =
+        userSubSnap?.exists && userSubSnap.data().startDate
+          ? userSubSnap.data().startDate
+          : (subSnap.exists && subSnap.data().startedAt ? subSnap.data().startedAt : fromMillis(now));
+      const existingTrialUsed = Boolean(userSubSnap?.exists && userSubSnap.data().trialUsed === true);
+
       tx.set(
         subRef,
         {
@@ -439,13 +447,33 @@ export function createPaymentService({
           tier: order.tier,
           status: "ACTIVE",
           active: true,
-          startedAt: subSnap.exists && subSnap.data().startedAt ? subSnap.data().startedAt : fromMillis(now),
+          startedAt: existingStartDate,
           expiresAt: newExpiryTs,
           lastOrderId: orderId,
           lastAmountInr: order.amountInr,
           lastPaidAmountInr: amountCheck.paidAmountInr,
           lastUtr: cleanUtr,
           fairUseDailyAiLimit: order.fairUseDailyAiLimit || 200,
+          updatedAt: serverTimestamp()
+        },
+        { merge: true }
+      );
+
+      // Sync Spark `user_subscriptions/{uid}` schema. trialUsed is ONLY set true on verified successful trial payment.
+      tx.set(
+        userSubRef,
+        {
+          userId: order.uid,
+          planId: order.planId,
+          planName: order.planName,
+          tier: order.tier,
+          status: "active",
+          startDate: existingStartDate,
+          endDate: newExpiryTs,
+          trialUsed: existingTrialUsed || isTrial,
+          lastOrderId: orderId,
+          lastAmountInr: amountCheck.paidAmountInr,
+          lastUtr: cleanUtr,
           updatedAt: serverTimestamp()
         },
         { merge: true }
@@ -515,13 +543,16 @@ export function createPaymentService({
         throw err;
       }
 
-      const plansSnap = await db.collection("subscription_plans").get();
+      const sparkPlansSnap = await db.collection("plans").get();
+      const plansSnap = sparkPlansSnap.empty
+        ? await db.collection("subscription_plans").get()
+        : sparkPlansSnap;
       const activePlans = plansSnap.docs
         .map((d) => ({ planId: d.id, ...d.data() }))
-        .filter((p) => p.active === true);
+        .filter((p) => (typeof p.published === "boolean" ? p.published : p.active) === true);
 
       if (activePlans.length === 0) {
-        const err = new Error("No subscription plans are currently available. Please try again later.");
+        const err = new Error("Plans Temporarily Unavailable. Please try again later.");
         err.status = 503;
         throw err;
       }

@@ -69,15 +69,26 @@ service cloud.firestore {
              sub.expiresAt > request.time;
     }
 
+    function isUserSubDocActive(sub) {
+      return sub.get('status', 'inactive') == 'active' &&
+             sub.get('tier', 'NONE') in [
+               'TRIAL_1DAY', 'PREMIUM_WEEKLY', 'PREMIUM_MONTHLY', 'PREMIUM_YEARLY'
+             ] &&
+             sub.endDate is timestamp &&
+             sub.endDate > request.time;
+    }
+
     function hasActiveSubscription() {
-      return isSignedIn() &&
-             exists(/databases/$(database)/documents/subscriptions/$(request.auth.uid)) &&
-             isSubDataActive(get(/databases/$(database)/documents/subscriptions/$(request.auth.uid)).data);
+      return isSignedIn() && (
+        (exists(/databases/$(database)/documents/user_subscriptions/$(request.auth.uid)) &&
+         isUserSubDocActive(get(/databases/$(database)/documents/user_subscriptions/$(request.auth.uid)).data)) ||
+        (exists(/databases/$(database)/documents/subscriptions/$(request.auth.uid)) &&
+         isSubDataActive(get(/databases/$(database)/documents/subscriptions/$(request.auth.uid)).data))
+      );
     }
 
     function canLearn() {
-      return exists(/databases/$(database)/documents/subscriptions/$(request.auth.uid)) &&
-             isSubDataActive(get(/databases/$(database)/documents/subscriptions/$(request.auth.uid)).data) &&
+      return hasActiveSubscription() &&
              (!exists(/databases/$(database)/documents/users/$(request.auth.uid)) ||
               get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('accountSuspended', false) != true);
     }
@@ -702,14 +713,99 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Premium Subscription Plans: publicly readable, strictly written by backend transaction
-    // so the "at least ONE active plan" invariant can never be bypassed.
+    // Spark-compatible Subscription Plans: publicly readable; Primary Admin can
+    // create, edit, publish, unpublish (including all plans), or delete directly in Firestore.
+    function isValidSparkPlan(data) {
+      return data.planId is string && data.planId.size() >= 1 && data.planId.size() <= 40 &&
+             data.name is string && data.name.size() >= 2 && data.name.size() <= 80 &&
+             data.tier in ['TRIAL_1DAY', 'PREMIUM_WEEKLY', 'PREMIUM_MONTHLY', 'PREMIUM_YEARLY'] &&
+             (data.priceInr is int || data.priceInr is float) && data.priceInr >= 1 && data.priceInr <= 50000 &&
+             data.durationDays is int && data.durationDays >= 1 && data.durationDays <= 3650 &&
+             data.published is bool &&
+             (!('active' in data) || data.active is bool) &&
+             (!('isTrial' in data) || data.isTrial is bool) &&
+             (!('badge' in data) || (data.badge is string && data.badge.size() <= 40)) &&
+             (!('description' in data) || (data.description is string && data.description.size() <= 400)) &&
+             (!('features' in data) || isStringList15(data.features, data.features.size(), '^(?s).{0,200}$')) &&
+             (!('benefits' in data) || isStringList15(data.benefits, data.benefits.size(), '^(?s).{0,200}$')) &&
+             (!('fairUseDailyAiLimit' in data) || (data.fairUseDailyAiLimit is int && data.fairUseDailyAiLimit >= 10 && data.fairUseDailyAiLimit <= 2000)) &&
+             (!('sortOrder' in data) || (data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 1000)) &&
+             (!('createdAt' in data) || (data.createdAt is timestamp && data.createdAt <= request.time)) &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /plans/{planId} {
+      allow read: if true;
+      allow create: if isPrimaryAdmin() &&
+                       isValidId(planId) &&
+                       incoming().keys().hasAll(['planId', 'name', 'tier', 'priceInr', 'durationDays', 'published', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly([
+                         'planId', 'name', 'tier', 'priceInr', 'durationDays', 'badge', 'description',
+                         'features', 'benefits', 'fairUseDailyAiLimit', 'sortOrder', 'isTrial',
+                         'published', 'active', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().planId == planId &&
+                       isValidSparkPlan(incoming());
+      allow update: if isPrimaryAdmin() &&
+                       isValidId(planId) &&
+                       incoming().keys().hasOnly([
+                         'planId', 'name', 'tier', 'priceInr', 'durationDays', 'badge', 'description',
+                         'features', 'benefits', 'fairUseDailyAiLimit', 'sortOrder', 'isTrial',
+                         'published', 'active', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().planId == existing().planId &&
+                       incoming().get('createdAt', existing().get('createdAt', request.time)) == existing().get('createdAt', request.time) &&
+                       isValidSparkPlan(incoming());
+      allow delete: if isPrimaryAdmin() && isValidId(planId);
+    }
+
+    // Spark-compatible User Subscriptions: owner or admin can read.
+    // Zero-trust: regular users CANNOT self-write status='active', endDate, or reset trialUsed.
+    // Writes allowed only by Primary Admin or a trusted payment-verification backend (Admin SDK).
+    function isValidUserSubscriptionDoc(data, userId) {
+      return data.userId == userId &&
+             data.planId is string && data.planId.size() <= 40 &&
+             (!('planName' in data) || (data.planName is string && data.planName.size() <= 80)) &&
+             data.tier in ['NONE', 'TRIAL_1DAY', 'PREMIUM_WEEKLY', 'PREMIUM_MONTHLY', 'PREMIUM_YEARLY'] &&
+             data.status in ['active', 'inactive', 'expired', 'pending', 'failed'] &&
+             data.trialUsed is bool &&
+             (!('startDate' in data) || data.startDate == null || data.startDate is timestamp) &&
+             (!('endDate' in data) || data.endDate == null || data.endDate is timestamp) &&
+             (!('lastOrderId' in data) || (data.lastOrderId is string && data.lastOrderId.size() <= 80)) &&
+             (!('lastAmountInr' in data) || ((data.lastAmountInr is int || data.lastAmountInr is float) && data.lastAmountInr >= 0)) &&
+             (!('lastUtr' in data) || (data.lastUtr is string && data.lastUtr.size() <= 80)) &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /user_subscriptions/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdminOrStaff());
+      allow list: if isAdminOrStaff();
+      allow create: if isPrimaryAdmin() &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll(['userId', 'planId', 'tier', 'status', 'trialUsed', 'updatedAt']) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'planId', 'planName', 'tier', 'status', 'startDate', 'endDate',
+                         'trialUsed', 'lastOrderId', 'lastAmountInr', 'lastUtr', 'updatedAt'
+                       ]) &&
+                       isValidUserSubscriptionDoc(incoming(), userId);
+      allow update: if isPrimaryAdmin() &&
+                       isValidId(userId) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'planId', 'planName', 'tier', 'status', 'startDate', 'endDate',
+                         'trialUsed', 'lastOrderId', 'lastAmountInr', 'lastUtr', 'updatedAt'
+                       ]) &&
+                       isValidUserSubscriptionDoc(incoming(), userId) &&
+                       (existing().get('trialUsed', false) != true || incoming().trialUsed == true);
+      allow delete: if isPrimaryAdmin() && isValidId(userId);
+    }
+
+    // Legacy Premium Subscription Plans: publicly readable, strictly written by backend transaction.
     match /subscription_plans/{planId} {
       allow read: if true;
       allow write: if false;
     }
 
-    // User Subscriptions: owner or admin can read; strictly backend-written.
+    // Legacy User Subscriptions: owner or admin can read; strictly backend-written.
     match /subscriptions/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdminOrStaff());
       allow list: if isAdminOrStaff();

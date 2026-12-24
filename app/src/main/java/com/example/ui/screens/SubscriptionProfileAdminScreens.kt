@@ -112,7 +112,8 @@ fun SubscriptionPlansScreen(
     adManager: AdManager,
     modifier: Modifier = Modifier,
     isPaywallMode: Boolean = false,
-    onSignOut: (() -> Unit)? = null
+    onSignOut: (() -> Unit)? = null,
+    onBack: (() -> Unit)? = null
 ) {
     val profileState by viewModel.profileState.collectAsStateWithLifecycle()
     val plansState by viewModel.subscriptionPlansState.collectAsStateWithLifecycle()
@@ -138,8 +139,16 @@ fun SubscriptionPlansScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
+            if (onBack != null) {
+                TextButton(
+                    onClick = onBack,
+                    modifier = Modifier.testTag("plans_back_to_paywall_button")
+                ) {
+                    Text("← Back to Overview")
+                }
+            }
             Text(
-                if (isPaywallMode) "Unlock SpeakMate AI" else "Plans & Billing",
+                if (isPaywallMode) "Choose Your Plan" else "Plans & Billing",
                 style = MaterialTheme.typography.headlineMedium
             )
             Text(
@@ -185,31 +194,36 @@ fun SubscriptionPlansScreen(
                 }
             }
             is UiState.Success -> {
-                val allActive = ps.data.filter { it.active }
-                val hasTrialPlan = allActive.any { it.tier.equals("TRIAL_1DAY", ignoreCase = true) }
-                val visiblePlans = allActive.filter { plan ->
-                    if (plan.tier.equals("TRIAL_1DAY", ignoreCase = true)) {
-                        trialEligibility.loaded && trialEligibility.eligible && !isEffectivePremium
-                    } else {
-                        true
+                val allPublished = ps.data.filter { it.isPublished }
+                val hasTrialPlan = allPublished.any { it.isTrialPlan }
+                val trialUsedInFirestore = mySub?.trialUsed == true || trialEligibility.trialUsed
+                val paymentsEnabled = com.example.data.remote.FamGatewayApiClient.isPaymentsEnabled()
+                val showTrialCard = !isEffectivePremium && !trialUsedInFirestore && (
+                    (trialEligibility.loaded && trialEligibility.eligible) ||
+                        (!paymentsEnabled && trialEligibility.ineligibilityReason == "sync_unavailable")
+                    )
+                val visiblePlans = allPublished.filter { plan ->
+                    if (plan.isTrialPlan) showTrialCard else true
+                }
+                if (hasTrialPlan && !isEffectivePremium && (trialUsedInFirestore || (trialEligibility.loaded && !trialEligibility.eligible && !showTrialCard))) {
+                    item {
+                        val reason = if (trialUsedInFirestore) "trial_already_used" else trialEligibility.ineligibilityReason
+                        TrialEligibilityNoteCard(reason = reason)
                     }
                 }
-                if (hasTrialPlan && trialEligibility.loaded && !trialEligibility.eligible && !isEffectivePremium) {
+                if (allPublished.isEmpty() || visiblePlans.isEmpty()) {
                     item {
-                        TrialEligibilityNoteCard(reason = trialEligibility.ineligibilityReason)
-                    }
-                }
-                if (visiblePlans.isEmpty()) {
-                    item {
-                        PlansUnavailableCard("No active subscription plans are currently published. Please check back soon or contact ishanmukherjee60@gmail.com.")
+                        PlansUnavailableCard("No subscription plans are currently published. Please check back soon or contact ishanmukherjee60@gmail.com.")
                     }
                 } else {
                     items(visiblePlans, key = { it.planId.ifBlank { it.id } }) { plan ->
                         val isCurrent = isEffectivePremium && (mySub?.planId ?: profile.activePlanId) == plan.planId.ifBlank { plan.id }
+                        val canBuyPlan = !plan.isTrialPlan || (trialEligibility.loaded && trialEligibility.eligible && !trialUsedInFirestore)
                         ActivePlanCard(
                             plan = plan,
                             isCurrentPlan = isCurrent,
                             isBusy = isPaymentInProgress,
+                            purchaseEnabled = canBuyPlan,
                             onSubscribe = { chosen -> viewModel.startUpiPurchase(chosen) }
                         )
                     }

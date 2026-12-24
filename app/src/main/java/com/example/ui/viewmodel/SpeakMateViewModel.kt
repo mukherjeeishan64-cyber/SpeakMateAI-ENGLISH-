@@ -350,11 +350,13 @@ class SpeakMateViewModel(
                     repository.cache.markSubscriptionSynced(currentUserId)
                     applySubscriptionSync(sync)
                 }.onFailure {
+                    val sub = (mySubscriptionState.value as? UiState.Success)?.data
+                    val usedTrial = sub?.trialUsed == true
                     _trialEligibilityState.value = TrialEligibilityState(
                         loaded = true,
                         eligible = false,
-                        trialUsed = false,
-                        ineligibilityReason = "sync_unavailable"
+                        trialUsed = usedTrial,
+                        ineligibilityReason = if (usedTrial) "trial_already_used" else "sync_unavailable"
                     )
                 }
             }
@@ -640,9 +642,9 @@ class SpeakMateViewModel(
 
     fun isEffectivePremiumActive(profile: UserProfile? = (profileState.value as? UiState.Success)?.data): Boolean {
         val sub = (mySubscriptionState.value as? UiState.Success)?.data
-        val activeFlag = sub?.active ?: (profile?.premiumActive == true)
+        val activeFlag = sub?.isEffectivelyActive ?: (profile?.premiumActive == true)
         val tier = sub?.tier?.takeIf { it.isNotBlank() } ?: profile?.subscriptionTier ?: "NONE"
-        val expiresMs = sub?.expiresAt?.toDate()?.time ?: profile?.subscriptionExpiresAt?.toDate()?.time
+        val expiresMs = sub?.effectiveEndDate?.toDate()?.time ?: profile?.subscriptionExpiresAt?.toDate()?.time
         return FirestoreCacheManager.isSubscriptionStillValid(activeFlag, expiresMs, tier = tier)
     }
 
@@ -759,8 +761,8 @@ class SpeakMateViewModel(
 
     // --- FamGateway UPI Subscription Checkout ---
     fun startUpiPurchase(plan: SubscriptionPlan) {
-        if (!plan.active) {
-            _paymentFlowState.value = PaymentFlowState.Failed("This plan is no longer active. Please pick an active plan.")
+        if (!plan.isPublished) {
+            _paymentFlowState.value = PaymentFlowState.Failed("This plan is temporarily unavailable. Please pick a published plan.")
             return
         }
         paymentPollingJob?.cancel()
@@ -880,12 +882,14 @@ class SpeakMateViewModel(
                     "Subscription status up to date."
                 }
             }.onFailure {
-                if (!_trialEligibilityState.value.loaded) {
+                val sub = (mySubscriptionState.value as? UiState.Success)?.data
+                val usedTrial = sub?.trialUsed == true
+                if (!_trialEligibilityState.value.loaded || usedTrial) {
                     _trialEligibilityState.value = TrialEligibilityState(
                         loaded = true,
                         eligible = false,
-                        trialUsed = false,
-                        ineligibilityReason = "sync_unavailable"
+                        trialUsed = usedTrial,
+                        ineligibilityReason = if (usedTrial) "trial_already_used" else "sync_unavailable"
                     )
                 }
             }
@@ -2681,15 +2685,15 @@ class SpeakMateViewModel(
         }
     }
 
-    // --- Admin Subscription Plan & Refund Actions (server-enforced) ---
+    // --- Admin Subscription Plan Management (Firebase Spark direct Firestore write) ---
     fun adminSeedDefaultPlans() {
         viewModelScope.launch {
-            val res = FamGatewayApiClient.adminSeedDefaultPlans()
+            val res = repository.adminSeedDefaultSparkPlans()
             if (res.isSuccess) {
                 repository.cache.invalidate(FirestoreCacheManager.KEY_SUBSCRIPTION_PLANS)
                 refreshSubscriptionPlans(forceRefresh = true)
                 val count = res.getOrNull() ?: 0
-                _actionFeedback.value = if (count > 0) "Seeded $count default Premium plans." else "Default plans already exist."
+                _actionFeedback.value = if (count > 0) "Seeded $count default plans to Firestore." else "Default plans already exist."
                 _adminError.value = null
             } else {
                 val msg = safeUiMessage(res.exceptionOrNull()?.localizedMessage, "Could not seed default plans.")
@@ -2713,7 +2717,7 @@ class SpeakMateViewModel(
         active: Boolean
     ) {
         viewModelScope.launch {
-            val res = FamGatewayApiClient.adminUpsertPlan(
+            val res = repository.adminUpsertSparkPlan(
                 planId = planId,
                 name = name,
                 tier = tier,
@@ -2721,41 +2725,41 @@ class SpeakMateViewModel(
                 durationDays = durationDays,
                 badge = badge,
                 description = description,
-                benefits = benefits,
+                features = benefits,
                 fairUseDailyAiLimit = fairUseDailyAiLimit,
                 sortOrder = sortOrder,
-                active = active
+                published = active
             )
             if (res.isSuccess) {
                 repository.cache.invalidate(FirestoreCacheManager.KEY_SUBSCRIPTION_PLANS)
                 refreshSubscriptionPlans(forceRefresh = true)
             }
-            handleAdminResult(res, "Subscription plan saved!")
+            handleAdminResult(res, "Subscription plan saved to Firestore!")
         }
     }
 
     fun adminTogglePlanActive(planId: String, active: Boolean) {
         viewModelScope.launch {
-            val res = FamGatewayApiClient.adminTogglePlan(planId, active)
+            val res = repository.adminSetSparkPlanPublished(planId, active)
             if (res.isSuccess) {
                 repository.cache.invalidate(FirestoreCacheManager.KEY_SUBSCRIPTION_PLANS)
                 refreshSubscriptionPlans(forceRefresh = true)
             }
             handleAdminResult(
                 res,
-                if (active) "Plan activated for purchases." else "Plan deactivated. Existing subscribers keep valid access."
+                if (active) "Plan published for purchases." else "Plan unpublished. Existing subscribers keep valid access."
             )
         }
     }
 
     fun adminDeletePlan(planId: String) {
         viewModelScope.launch {
-            val res = FamGatewayApiClient.adminDeletePlan(planId)
+            val res = repository.adminDeleteSparkPlan(planId)
             if (res.isSuccess) {
                 repository.cache.invalidate(FirestoreCacheManager.KEY_SUBSCRIPTION_PLANS)
                 refreshSubscriptionPlans(forceRefresh = true)
             }
-            handleAdminResult(res, "Plan deleted.")
+            handleAdminResult(res, "Plan deleted from Firestore.")
         }
     }
 

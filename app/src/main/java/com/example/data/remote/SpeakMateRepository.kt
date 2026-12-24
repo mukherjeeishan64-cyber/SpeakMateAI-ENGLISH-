@@ -1822,64 +1822,272 @@ class SpeakMateRepository(
         }
     }
 
-    // --- FamGateway Subscriptions & Payments ---
+    // --- Spark-compatible Subscriptions & Plans (Firestore Auth + Firestore only) ---
     suspend fun fetchSubscriptionPlans(forceRefresh: Boolean = false): Result<List<SubscriptionPlan>> {
         if (!forceRefresh) {
             cache.loadFreshSubscriptionPlans()?.let {
-                FirestoreUsageMonitor.recordCacheHit("plans", "subscription_plans", it.size.coerceAtLeast(1))
+                FirestoreUsageMonitor.recordCacheHit("plans", "plans", it.size.coerceAtLeast(1))
                 return Result.success(it)
             }
         }
         return try {
-            val snap = db.collection("subscription_plans")
+            val snap = db.collection("plans")
                 .limit(20)
                 .get()
                 .await()
-            FirestoreUsageMonitor.recordRead("plans", "subscription_plans", snap.size())
+            FirestoreUsageMonitor.recordRead("plans", "plans", snap.size())
             val items = snap.toObjects(
                 SubscriptionPlan::class.java,
                 DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
             ).sortedBy { it.sortOrder }
-            if (items.isNotEmpty()) {
-                cache.saveSubscriptionPlans(items)
-            } else {
-                cache.invalidate(FirestoreCacheManager.KEY_SUBSCRIPTION_PLANS)
-            }
+            cache.saveSubscriptionPlans(items)
             Result.success(items)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.LIST, "subscription_plans")
+            handleFirestoreError(e, OperationType.LIST, "plans")
             Result.failure(e)
         }
     }
 
     fun observeSubscriptionPlans(): Flow<List<SubscriptionPlan>> = flow {
-        FirestoreUsageMonitor.recordListenerAttach("plans", "subscription_plans")
+        FirestoreUsageMonitor.recordListenerAttach("plans", "plans")
         emitAll(
-            db.collection("subscription_plans")
+            db.collection("plans")
                 .limit(20)
                 .snapshots()
                 .map { snap ->
                     if (!snap.metadata.isFromCache) {
-                        FirestoreUsageMonitor.recordRead("plans", "subscription_plans", snap.size())
+                        FirestoreUsageMonitor.recordRead("plans", "plans", snap.size())
                     } else {
-                        FirestoreUsageMonitor.recordCacheHit("plans", "subscription_plans", snap.size())
+                        FirestoreUsageMonitor.recordCacheHit("plans", "plans", snap.size())
                     }
                     snap.toObjects(
                         SubscriptionPlan::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                     ).sortedBy { it.sortOrder }
                 }
-                .wrapFirestoreFlow(OperationType.LIST, "subscription_plans", currentUidOrNull())
+                .wrapFirestoreFlow(OperationType.LIST, "plans", currentUidOrNull())
         )
     }
 
+    /**
+     * Spark-only Primary Admin plan save (create/update) directly to Firestore `plans/{planId}`.
+     * Zero Cloud Functions or Blaze billing required. Security enforced by firestore.rules.
+     */
+    suspend fun adminUpsertSparkPlan(
+        planId: String,
+        name: String,
+        tier: String,
+        priceInr: Double,
+        durationDays: Long,
+        badge: String,
+        description: String,
+        features: List<String>,
+        fairUseDailyAiLimit: Long,
+        sortOrder: Long,
+        published: Boolean
+    ): Result<Unit> {
+        val cleanId = planId.trim().lowercase().replace(Regex("[^a-z0-9_-]"), "").take(40)
+        val path = "plans/$cleanId"
+        return try {
+            requireUserId()
+            if (cleanId.isEmpty()) throw IllegalArgumentException("Plan ID is required.")
+            val cleanFeatures = features.map { it.trim().take(200) }.filter { it.isNotEmpty() }.take(15)
+            val docRef = db.collection("plans").document(cleanId)
+            val existingSnap = docRef.get().await()
+            val payload = hashMapOf<String, Any>(
+                "planId" to cleanId,
+                "name" to name.trim().take(80),
+                "tier" to tier.trim().uppercase(),
+                "priceInr" to priceInr.coerceIn(1.0, 50000.0),
+                "durationDays" to durationDays.coerceIn(1L, 3650L),
+                "badge" to badge.trim().take(40),
+                "description" to description.trim().take(400),
+                "features" to cleanFeatures,
+                "benefits" to cleanFeatures,
+                "fairUseDailyAiLimit" to fairUseDailyAiLimit.coerceIn(10L, 2000L),
+                "sortOrder" to sortOrder.coerceIn(0L, 1000L),
+                "isTrial" to tier.equals("TRIAL_1DAY", ignoreCase = true),
+                "published" to published,
+                "active" to published,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (existingSnap.exists()) {
+                val created = existingSnap.getTimestamp("createdAt")
+                if (created != null) {
+                    payload["createdAt"] = created
+                }
+                docRef.update(payload).await()
+            } else {
+                payload["createdAt"] = FieldValue.serverTimestamp()
+                docRef.set(payload).await()
+            }
+            cache.invalidate(FirestoreCacheManager.KEY_SUBSCRIPTION_PLANS)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Spark-only Primary Admin publish/unpublish toggle directly on `plans/{planId}`.
+     * Admins are allowed to unpublish ALL plans (0 published triggers "Plans Temporarily Unavailable").
+     */
+    suspend fun adminSetSparkPlanPublished(planId: String, published: Boolean): Result<Unit> {
+        val cleanId = planId.trim()
+        val path = "plans/$cleanId"
+        return try {
+            requireUserId()
+            db.collection("plans").document(cleanId).update(
+                mapOf(
+                    "published" to published,
+                    "active" to published,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            cache.invalidate(FirestoreCacheManager.KEY_SUBSCRIPTION_PLANS)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminDeleteSparkPlan(planId: String): Result<Unit> {
+        val cleanId = planId.trim()
+        val path = "plans/$cleanId"
+        return try {
+            requireUserId()
+            db.collection("plans").document(cleanId).delete().await()
+            cache.invalidate(FirestoreCacheManager.KEY_SUBSCRIPTION_PLANS)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminSeedDefaultSparkPlans(): Result<Int> {
+        return try {
+            requireUserId()
+            val defaults = listOf(
+                mapOf(
+                    "planId" to "trial_1day",
+                    "name" to "One-Day Trial",
+                    "tier" to "TRIAL_1DAY",
+                    "priceInr" to 1.0,
+                    "durationDays" to 1L,
+                    "badge" to "New Users Only",
+                    "description" to "Try SpeakMate AI full access for 24 hours. One-time only, no auto-debit.",
+                    "features" to listOf(
+                        "Full access to all A1–C2 lessons for 1 day",
+                        "AI Speaking Tutor & Bengali Coach",
+                        "Live Voice Call & 60s Fluency X-Ray",
+                        "100 AI requests/day • One-time trial"
+                    ),
+                    "fairUseDailyAiLimit" to 100L,
+                    "sortOrder" to 1L,
+                    "published" to true
+                ),
+                mapOf(
+                    "planId" to "weekly",
+                    "name" to "Weekly Premium",
+                    "tier" to "PREMIUM_WEEKLY",
+                    "priceInr" to 49.0,
+                    "durationDays" to 7L,
+                    "badge" to "Flexible",
+                    "description" to "7 days of unrestricted English learning & AI speaking practice.",
+                    "features" to listOf(
+                        "All 120+ structured A1–C2 lessons",
+                        "Unlimited grammar, vocab & reading lab",
+                        "AI Speaking Tutor & Live Voice Call",
+                        "200 AI requests/day • Prepaid UPI pass"
+                    ),
+                    "fairUseDailyAiLimit" to 200L,
+                    "sortOrder" to 2L,
+                    "published" to true
+                ),
+                mapOf(
+                    "planId" to "monthly",
+                    "name" to "Monthly Premium",
+                    "tier" to "PREMIUM_MONTHLY",
+                    "priceInr" to 99.0,
+                    "durationDays" to 30L,
+                    "badge" to "Most Popular",
+                    "description" to "30 days of complete fluency training with Bengali coaching.",
+                    "features" to listOf(
+                        "All 120+ structured A1–C2 lessons",
+                        "AI Speaking Tutor, Voice Call & Animated Tutor",
+                        "60-Second Fluency X-Ray & AI Lesson Generator",
+                        "250 AI requests/day • Ad-free • No auto-debit"
+                    ),
+                    "fairUseDailyAiLimit" to 250L,
+                    "sortOrder" to 3L,
+                    "published" to true
+                ),
+                mapOf(
+                    "planId" to "yearly",
+                    "name" to "Yearly Premium",
+                    "tier" to "PREMIUM_YEARLY",
+                    "priceInr" to 799.0,
+                    "durationDays" to 365L,
+                    "badge" to "Best Value",
+                    "description" to "365 days of complete English mastery at our lowest monthly rate.",
+                    "features" to listOf(
+                        "Everything in Monthly Premium for 1 full year",
+                        "Priority fluency assessments & reports",
+                        "300 AI requests/day • Ad-free • No auto-debit"
+                    ),
+                    "fairUseDailyAiLimit" to 300L,
+                    "sortOrder" to 4L,
+                    "published" to true
+                )
+            )
+            var createdCount = 0
+            for (d in defaults) {
+                val id = d["planId"] as String
+                val existing = db.collection("plans").document(id).get().await()
+                if (!existing.exists()) {
+                    @Suppress("UNCHECKED_CAST")
+                    adminUpsertSparkPlan(
+                        planId = id,
+                        name = d["name"] as String,
+                        tier = d["tier"] as String,
+                        priceInr = d["priceInr"] as Double,
+                        durationDays = d["durationDays"] as Long,
+                        badge = d["badge"] as String,
+                        description = d["description"] as String,
+                        features = d["features"] as List<String>,
+                        fairUseDailyAiLimit = d["fairUseDailyAiLimit"] as Long,
+                        sortOrder = d["sortOrder"] as Long,
+                        published = d["published"] as Boolean
+                    ).getOrThrow()
+                    createdCount++
+                }
+            }
+            cache.invalidate(FirestoreCacheManager.KEY_SUBSCRIPTION_PLANS)
+            Result.success(createdCount)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "plans")
+            Result.failure(e)
+        }
+    }
+
     fun observeMySubscription(userId: String): Flow<UserSubscription?> = flow {
-        val path = "subscriptions/$userId"
+        val path = "user_subscriptions/$userId"
         FirestoreUsageMonitor.recordListenerAttach("plans", path)
         emitAll(
-            db.collection("subscriptions").document(userId)
+            db.collection("user_subscriptions").document(userId)
                 .snapshots()
                 .map { snap ->
                     if (!snap.metadata.isFromCache) {
@@ -1887,11 +2095,25 @@ class SpeakMateRepository(
                     } else {
                         FirestoreUsageMonitor.recordCacheHit("plans", path, 1)
                     }
-                    if (!snap.exists()) null
-                    else snap.toObject(
-                        UserSubscription::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    )
+                    if (snap.exists()) {
+                        snap.toObject(
+                            UserSubscription::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        )
+                    } else {
+                        // Safe read fallback for accounts provisioned in legacy `subscriptions/{uid}`
+                        val legacySnap = runCatching {
+                            db.collection("subscriptions").document(userId).get().await()
+                        }.getOrNull()
+                        if (legacySnap != null && legacySnap.exists()) {
+                            legacySnap.toObject(
+                                UserSubscription::class.java,
+                                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                            )
+                        } else {
+                            null
+                        }
+                    }
                 }
                 .wrapFirestoreFlow(OperationType.GET, path, userId)
         )
@@ -1942,24 +2164,24 @@ class SpeakMateRepository(
     }
 
     fun observeAllSubscriptions(adminUid: String): Flow<List<UserSubscription>> = flow {
-        FirestoreUsageMonitor.recordListenerAttach("admin", "subscriptions")
+        FirestoreUsageMonitor.recordListenerAttach("admin", "user_subscriptions")
         emitAll(
-            db.collection("subscriptions")
+            db.collection("user_subscriptions")
                 .orderBy("updatedAt", Query.Direction.DESCENDING)
                 .limit(100)
                 .snapshots()
                 .map { snap ->
                     if (!snap.metadata.isFromCache) {
-                        FirestoreUsageMonitor.recordRead("admin", "subscriptions", snap.size())
+                        FirestoreUsageMonitor.recordRead("admin", "user_subscriptions", snap.size())
                     } else {
-                        FirestoreUsageMonitor.recordCacheHit("admin", "subscriptions", snap.size())
+                        FirestoreUsageMonitor.recordCacheHit("admin", "user_subscriptions", snap.size())
                     }
                     snap.toObjects(
                         UserSubscription::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                     )
                 }
-                .wrapFirestoreFlow(OperationType.LIST, "subscriptions", adminUid)
+                .wrapFirestoreFlow(OperationType.LIST, "user_subscriptions", adminUid)
         )
     }
 

@@ -1,0 +1,48 @@
+# Render Blueprint for SpeakMate AI standalone Node.js 20 backend (Free Web Service)
+# Do NOT commit real secrets here — every secret uses `sync: false` and must be
+# entered securely in the Render Dashboard when deploying.
+services:
+  - type: web
+    name: speakmate-ai-backend
+    runtime: node
+    plan: free
+    rootDir: functions
+    buildCommand: npm install --omit=dev
+    startCommand: npm start
+    healthCheckPath: /health
+    autoDeploy: false
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
+      - key: APP_ENV
+        value: production
+      - key: PAYMENTS_ENABLED
+        value: "false"
+      - key: ALLOW_LOCALHOST_CORS
+        value: "false"
+      - key: GEMINI_FAST_MODEL
+        value: gemini-3.5-flash-lite
+      - key: GEMINI_DEEP_MODEL
+        value: gemini-4-hydrogen
+      - key: GEMINI_TTS_MODEL
+        value: gemini-3.8-flash-tts
+      - key: PRIMARY_ADMIN_EMAIL
+        value: ishanmukherjee60@gmail.com
+      - key: FIRESTORE_DATABASE_ID
+        sync: false
+      - key: FIREBASE_SERVICE_ACCOUNT_JSON
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: FAMGATEWAY_API_KEY
+        sync: false
+      - key: PUBLIC_BACKEND_BASE_URL
+        sync: false
+      - key: FAMGATEWAY_WEBHOOK_URL
+        sync: false
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: ADMIN_DAILY_AI_LIMIT
+        sync: false
+      - key: TRIAL_ELIGIBILITY_CUTOFF_ISO
+        sync: false

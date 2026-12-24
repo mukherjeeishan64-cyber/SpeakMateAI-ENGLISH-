@@ -74,9 +74,9 @@ fun AdminSubscriptionsTab(
     var blockedReason by remember { mutableStateOf<String?>(null) }
     var refundTarget by remember { mutableStateOf<PaymentTransaction?>(null) }
 
-    val activePlansCount = plans.count { it.active }
+    val publishedPlansCount = plans.count { it.isPublished }
     val activeSubsCount = subscriptions.count {
-        it.active && (it.expiresAt?.toDate()?.time ?: 0L) > System.currentTimeMillis()
+        it.isEffectivelyActive && (it.effectiveEndDate?.toDate()?.time ?: 0L) > System.currentTimeMillis()
     }
     val totalRevenue = transactions.filter { it.status == "PAID" && it.refundStatus != "REFUNDED" }
         .sumOf { it.effectivePaidAmountInr }
@@ -116,7 +116,7 @@ fun AdminSubscriptionsTab(
         // KPI Summary
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                AdminMiniStat("Active Plans", "$activePlansCount / ${plans.size}", Teal500, Modifier.weight(1f))
+                AdminMiniStat("Published", "$publishedPlansCount / ${plans.size}", Teal500, Modifier.weight(1f))
                 AdminMiniStat("Active Subs", "$activeSubsCount", Emerald500, Modifier.weight(1f))
                 AdminMiniStat("Net Revenue", formatInr(totalRevenue), Gold500, Modifier.weight(1f))
             }
@@ -132,9 +132,9 @@ fun AdminSubscriptionsTab(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(Modifier.weight(1f)) {
-                            Text("Premium Plans", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text("Subscription Plans (Firestore)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             Text(
-                                "Rule: At least ONE regular Premium plan (Weekly/Monthly/Yearly) must always stay active.",
+                                "Publish or unpublish plans directly on Firebase Spark. Unpublishing all plans shows \"Plans Temporarily Unavailable\" and disables purchase.",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -157,12 +157,9 @@ fun AdminSubscriptionsTab(
                         )
                     }
 
-                    val activeRegularPlansCount = plans.count {
-                        it.active && it.tier in setOf("PREMIUM_WEEKLY", "PREMIUM_MONTHLY", "PREMIUM_YEARLY")
-                    }
                     if (plans.isEmpty()) {
                         Text(
-                            "No plans in Firestore yet. Seed the default One-Day Trial (₹1), Weekly (₹49), Monthly (₹99), and Yearly (₹799) plans.",
+                            "No plans in Firestore `plans` yet. Seed the default One-Day Trial (₹1), Weekly (₹49), Monthly (₹99), and Yearly (₹799) plans directly.",
                             style = MaterialTheme.typography.bodySmall
                         )
                         if (isPrimaryAdmin) {
@@ -176,9 +173,15 @@ fun AdminSubscriptionsTab(
                             }
                         }
                     } else {
+                        if (publishedPlansCount == 0) {
+                            Text(
+                                "All plans are currently unpublished. Learners see \"Plans Temporarily Unavailable\" and cannot purchase.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Coral500
+                            )
+                        }
                         plans.forEach { plan ->
-                            val isRegularPlan = plan.tier in setOf("PREMIUM_WEEKLY", "PREMIUM_MONTHLY", "PREMIUM_YEARLY")
-                            val isLastActive = isRegularPlan && plan.active && activeRegularPlansCount <= 1
+                            val planDocId = plan.planId.ifBlank { plan.id }
                             Column(
                                 Modifier
                                     .fillMaxWidth()
@@ -195,35 +198,25 @@ fun AdminSubscriptionsTab(
                                     Column(Modifier.weight(1f)) {
                                         Text("${plan.name} — ${formatInr(plan.priceInr)}", fontWeight = FontWeight.Bold)
                                         Text(
-                                            "${plan.durationDays} days • ${plan.tier} • ${if (plan.active) "ACTIVE" else "INACTIVE"}",
+                                            "${plan.durationDays} days • ${plan.tier} • ${if (plan.isPublished) "PUBLISHED" else "UNPUBLISHED"}",
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = if (plan.active) Emerald500 else Coral500
+                                            color = if (plan.isPublished) Emerald500 else Coral500
                                         )
                                     }
                                     if (isPrimaryAdmin) {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             Switch(
-                                                checked = plan.active,
+                                                checked = plan.isPublished,
                                                 onCheckedChange = { checked ->
-                                                    if (!checked && isLastActive) {
-                                                        blockedReason = "Cannot deactivate the last active regular Premium plan. Keep at least one Weekly, Monthly, or Yearly plan active."
-                                                    } else {
-                                                        viewModel.adminTogglePlanActive(plan.planId.ifBlank { plan.id }, checked)
-                                                    }
+                                                    viewModel.adminTogglePlanActive(planDocId, checked)
                                                 },
-                                                modifier = Modifier.testTag("admin_toggle_plan_${plan.planId.ifBlank { plan.id }}")
+                                                modifier = Modifier.testTag("admin_toggle_plan_$planDocId")
                                             )
                                             IconButton(onClick = { editingPlan = plan }) {
                                                 Icon(Icons.Default.Edit, contentDescription = "Edit plan")
                                             }
                                             IconButton(
-                                                onClick = {
-                                                    if (isLastActive) {
-                                                        blockedReason = "Cannot delete the last active regular Premium plan. Keep at least one Weekly, Monthly, or Yearly plan active."
-                                                    } else {
-                                                        viewModel.adminDeletePlan(plan.planId.ifBlank { plan.id })
-                                                    }
-                                                }
+                                                onClick = { viewModel.adminDeletePlan(planDocId) }
                                             ) {
                                                 Icon(Icons.Default.Delete, contentDescription = "Delete plan", tint = Coral500)
                                             }
@@ -273,10 +266,11 @@ fun AdminSubscriptionsTab(
                 ) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(name, fontWeight = FontWeight.SemiBold)
+                        val isSubActive = sub.isEffectivelyActive && (sub.effectiveEndDate?.toDate()?.time ?: 0L) > System.currentTimeMillis()
                         Text(
-                            "${tierLabel(sub.tier)} • ${sub.status} • Exp: ${formatDateOnly(sub.expiresAt?.toDate()?.time)}",
+                            "${tierLabel(sub.tier)} • ${sub.status.uppercase()} • Exp: ${formatDateOnly(sub.effectiveEndDate?.toDate()?.time)} • Trial Used: ${if (sub.trialUsed) "Yes" else "No"}",
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (sub.active) Emerald500 else MaterialTheme.colorScheme.onSurfaceVariant
+                            color = if (isSubActive) Emerald500 else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         if (sub.lastAmountInr > 0.0 || sub.lastPaidAmountInr != null) {
                             Text(
@@ -289,7 +283,7 @@ fun AdminSubscriptionsTab(
                     Icon(
                         Icons.Default.WorkspacePremium,
                         contentDescription = null,
-                        tint = if (sub.active) Gold500 else Color.Gray
+                        tint = if (sub.isEffectivelyActive) Gold500 else Color.Gray
                     )
                 }
             }
@@ -481,9 +475,9 @@ private fun PlanEditorDialog(
     var daysText by remember { mutableStateOf(initial?.durationDays?.toString() ?: "30") }
     var badge by remember { mutableStateOf(initial?.badge ?: "") }
     var desc by remember { mutableStateOf(initial?.description ?: "") }
-    var benefitsText by remember { mutableStateOf((initial?.benefits ?: emptyList()).joinToString("\n")) }
+    var benefitsText by remember { mutableStateOf((initial?.effectiveFeatures ?: emptyList()).joinToString("\n")) }
     var fairUseText by remember { mutableStateOf((initial?.fairUseDailyAiLimit ?: 200L).toString()) }
-    var active by remember { mutableStateOf(initial?.active ?: true) }
+    var active by remember { mutableStateOf(initial?.isPublished ?: true) }
     var err by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
@@ -525,9 +519,9 @@ private fun PlanEditorDialog(
                     OutlinedTextField(value = fairUseText, onValueChange = { fairUseText = it }, label = { Text("Fair-Use/Day") }, singleLine = true, modifier = Modifier.weight(1f))
                 }
                 OutlinedTextField(value = desc, onValueChange = { desc = it }, label = { Text("Short description") }, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = benefitsText, onValueChange = { benefitsText = it }, label = { Text("Benefits (one per line)") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = benefitsText, onValueChange = { benefitsText = it }, label = { Text("Features (one per line)") }, modifier = Modifier.fillMaxWidth())
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                    Text("Active for purchase")
+                    Text("Published for purchase")
                     Switch(checked = active, onCheckedChange = { active = it })
                 }
                 if (err != null) {
