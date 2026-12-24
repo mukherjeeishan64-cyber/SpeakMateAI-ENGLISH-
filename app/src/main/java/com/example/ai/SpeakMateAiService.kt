@@ -291,7 +291,7 @@ internal fun cleanTextForSpeech(raw: String, maxChars: Int = 550): String {
 }
 
 /**
- * All SpeakMate AI requests route through the authenticated Netlify Functions proxy
+ * All SpeakMate AI requests route through the authenticated Cloudflare Workers proxy
  * (`/ai/...`), where Firebase ID tokens, active subscription entitlements, admin access,
  * and atomic UTC daily fair-use limits are enforced server-side.
  *

@@ -21,16 +21,20 @@ import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLException
 
 /**
- * Client for SpeakMate AI's Netlify FamGateway payment backend
+ * Client for SpeakMate AI's Cloudflare Workers backend
  * and FamGateway's public-safe polling endpoint.
  *
- * SECURITY: Never contains any FamGateway API key, webhook secret, or
- * Firebase Admin credentials. Order creation, amount validation, HMAC
- * webhook verification, and Premium activation happen strictly server-side.
+ * SECURITY: Never contains any Gemini key, FamGateway API key, webhook secret,
+ * or Firebase Admin credentials. Order creation, amount validation, HMAC
+ * webhook verification, AI proxying, and Premium activation happen strictly server-side.
  */
 object FamGatewayApiClient {
-    const val DEFAULT_FUNCTIONS_BASE_URL = "https://speakmateai-english-yy0d.netlify.app"
-    private const val PROD_BACKEND_HOST = "speakmateai-english-yy0d.netlify.app"
+    const val DEFAULT_FUNCTIONS_BASE_URL = "https://speakmateai-english.ishanmukherjee60.workers.dev"
+    private const val PROD_BACKEND_HOST = "speakmateai-english.ishanmukherjee60.workers.dev"
+    private val BLOCKED_STAGING_HOSTS = setOf(
+        PROD_BACKEND_HOST,
+        "speakmateai-english-yy0d.netlify.app"
+    )
     val FUNCTIONS_BASE_URL: String
         get() = resolveBackendBaseUrl(BuildConfig.PAYMENT_BACKEND_URL, BuildConfig.APP_ENV)
     private const val PUBLIC_POLL_URL = "https://famgateway.in/api/checkout-status.php"
@@ -69,7 +73,7 @@ object FamGatewayApiClient {
             if (!uri.scheme.equals("https", ignoreCase = true) || host.isEmpty()) {
                 throw IllegalStateException("Staging PAYMENT_BACKEND_URL must be a valid HTTPS URL.")
             }
-            if (host == PROD_BACKEND_HOST) {
+            if (host in BLOCKED_STAGING_HOSTS) {
                 throw IllegalStateException("Staging build cannot use the production backend host.")
             }
             return candidate

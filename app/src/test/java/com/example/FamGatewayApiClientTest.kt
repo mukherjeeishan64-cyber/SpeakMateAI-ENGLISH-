@@ -19,22 +19,23 @@ import javax.net.ssl.SSLException
 class FamGatewayApiClientTest {
 
     @Test
-    fun configuredBackendUrlPointsToDeployedNetlifySite() {
+    fun configuredBackendUrlPointsToDeployedCloudflareWorker() {
         assertEquals(
-            "https://speakmateai-english-yy0d.netlify.app",
+            "https://speakmateai-english.ishanmukherjee60.workers.dev",
             FamGatewayApiClient.DEFAULT_FUNCTIONS_BASE_URL
         )
         assertEquals(
-            "https://speakmateai-english-yy0d.netlify.app",
+            "https://speakmateai-english.ishanmukherjee60.workers.dev",
             FamGatewayApiClient.FUNCTIONS_BASE_URL
         )
+        assertEquals(true, FamGatewayApiClient.isPaymentsEnabled())
     }
 
     @Test
     fun resolveBackendBaseUrlEnforcesHttpsAndTrimsTrailingSlash() {
         assertEquals(
-            "https://speakmateai-english-yy0d.netlify.app",
-            FamGatewayApiClient.resolveBackendBaseUrl("https://speakmateai-english-yy0d.netlify.app/")
+            "https://speakmateai-english.ishanmukherjee60.workers.dev",
+            FamGatewayApiClient.resolveBackendBaseUrl("https://speakmateai-english.ishanmukherjee60.workers.dev/")
         )
         assertEquals(
             FamGatewayApiClient.DEFAULT_FUNCTIONS_BASE_URL,
@@ -57,7 +58,9 @@ class FamGatewayApiClientTest {
             "   ",
             "https://",
             "http://staging.example.com",
-            "https://<your-staging-site>.netlify.app",
+            "https://<your-staging-worker>.workers.dev",
+            "https://speakmateai-english.ishanmukherjee60.workers.dev",
+            "https://SPEAKMATEAI-ENGLISH.ISHANMUKHERJEE60.WORKERS.DEV/extra",
             "https://speakmateai-english-yy0d.netlify.app",
             "https://SPEAKMATEAI-ENGLISH-YY0D.NETLIFY.APP/extra"
         )
@@ -70,9 +73,9 @@ class FamGatewayApiClientTest {
             }
         }
         assertEquals(
-            "https://speakmate-staging.netlify.app",
+            "https://speakmate-staging.example.workers.dev",
             FamGatewayApiClient.resolveBackendBaseUrl(
-                "https://speakmate-staging.netlify.app/",
+                "https://speakmate-staging.example.workers.dev/",
                 appEnv = "staging"
             )
         )
