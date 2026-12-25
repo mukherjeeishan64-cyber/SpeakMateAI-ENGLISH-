@@ -862,3 +862,392 @@ test("FamGateway webhook separates synthetic is_test events from real orders whi
   assert.equal((await dupRes.json()).status, "already_processed");
 });
 
+test("AI proxy supports English, Bengali, and Hindi prompts without breaking schemas", async () => {
+  const capturedPrompts = [];
+  const now = () => Date.UTC(2026, 11, 25, 10, 0, 0);
+  const db = makeInMemoryFirestore({
+    "users/u_lang": { email: "learner@example.com", accountSuspended: false },
+    "subscriptions/u_lang": {
+      active: true,
+      tier: "PREMIUM_MONTHLY",
+      fairUseDailyAiLimit: 100,
+      expiresAt: FirestoreTimestamp.fromMillis(now() + 86_400_000)
+    }
+  }, now);
+
+  const aiService = createAiProxyService({
+    db,
+    auth: {
+      async verifyIdToken() {
+        return { uid: "u_lang", email: "learner@example.com", email_verified: true };
+      }
+    },
+    serverTimestamp,
+    isTimestamp: isFirestoreTimestamp,
+    getGeminiApiKey: () => "fake-key-for-unit-test",
+    getAllowedOrigins: () => new Set(),
+    nowMs: now,
+    fetchFn: async (url, init) => {
+      const payload = JSON.parse(init.body);
+      capturedPrompts.push({ url, payload });
+      if (url.includes("generateContent") && init.body.includes("bengaliExplanation") === false) {
+        return new Response(JSON.stringify({
+          candidates: [{ content: { parts: [{ text: "REPLY: Hi!\nTIP: OK\nNATIVE: हिन्दी टिप\nSUGGESTIONS: A|B|C\nEMOTION: WARM" }] } }]
+        }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      return new Response(JSON.stringify({
+        candidates: [{ content: { parts: [{ text: JSON.stringify({ conversationalReply: "Hello!", hasMistake: false }) }] } }]
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+  });
+
+  function makeReqRes(body) {
+    let statusCode = 200;
+    let jsonBody = null;
+    const req = { method: "POST", headers: { authorization: "Bearer token" }, body };
+    const res = {
+      set() {},
+      status(code) { statusCode = code; return res; },
+      send() { return res; },
+      json(data) { jsonBody = data; return res; }
+    };
+    return { req, res, getStatus: () => statusCode, getJson: () => jsonBody };
+  }
+
+  // Animated tutor with Hindi nativeLanguage
+  const animCall = makeReqRes({
+    userMessage: "Aaj main thak gaya hoon",
+    nativeLanguage: "Hindi"
+  });
+  await aiService.handleAiAnimatedTutor(animCall.req, animCall.res);
+  assert.equal(animCall.getStatus(), 200);
+  assert.equal(animCall.getJson().ok, true);
+  assert.match(capturedPrompts[0].payload.contents[0].parts[0].text, /Hindi \(हिन्दी\)/);
+
+  // Translate word with Hindi targetLanguage
+  const trCall = makeReqRes({
+    word: "confident",
+    contextSentence: "I want to feel confident speaking English.",
+    targetLanguage: "Hindi"
+  });
+  await aiService.handleAiTranslate(trCall.req, trCall.res);
+  assert.equal(trCall.getStatus(), 200);
+  assert.match(capturedPrompts[1].payload.contents[0].parts[0].text, /Hindi \(हिन्दी\)/);
+
+  // Tutor keeps response schema intact with Bengali
+  const tutCall = makeReqRes({
+    userMessage: "Ami English bolte chai",
+    nativeLanguage: "Bengali"
+  });
+  await aiService.handleAiTutor(tutCall.req, tutCall.res);
+  assert.equal(tutCall.getStatus(), 200);
+  assert.equal(tutCall.getJson().ok, true);
+  assert.equal(typeof tutCall.getJson().data.conversationalReply, "string");
+  assert.equal(typeof tutCall.getJson().data.hasMistake, "boolean");
+});
+
+test("AI proxy separates learningLanguage from nativeLanguage for Hindi learning with Bengali, Hindi, and English explanations", async () => {
+  const now = () => Date.UTC(2026, 11, 24, 12, 0, 0);
+  const captured = [];
+  const db = makeInMemoryFirestore({
+    "users/u_hi": { premiumActive: true, subscriptionTier: "PREMIUM_MONTHLY" },
+    "subscriptions/u_hi": {
+      active: true,
+      tier: "PREMIUM_MONTHLY",
+      fairUseDailyAiLimit: 100,
+      expiresAt: FirestoreTimestamp.fromMillis(now() + 86_400_000)
+    }
+  }, now);
+
+  const aiService = createAiProxyService({
+    db,
+    auth: { async verifyIdToken() { return { uid: "u_hi", email: "hi@example.com", email_verified: true }; } },
+    serverTimestamp,
+    isTimestamp: isFirestoreTimestamp,
+    getGeminiApiKey: () => "fake-key-for-unit-test",
+    getAllowedOrigins: () => new Set(),
+    nowMs: now,
+    fetchFn: async (url, init) => {
+      const payload = JSON.parse(init.body);
+      captured.push({ url, payload });
+      if (url.includes("tts")) {
+        return new Response(JSON.stringify({
+          candidates: [{ content: { parts: [{ inlineData: { mimeType: "audio/wav", data: "UklGRg==" } }] } }]
+        }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      if (payload.generationConfig?.responseMimeType === "application/json") {
+        // Tutor, X-Ray, or Lesson Generator
+        const sys = JSON.stringify(payload.systemInstruction || {});
+        if (sys.includes("conversationalReply") || JSON.stringify(payload.contents).includes("conversationalReply")) {
+          return new Response(JSON.stringify({
+            candidates: [{ content: { parts: [
+              { thought: true, text: "{broken thinking output}" },
+              { text: JSON.stringify({ conversationalReply: "नमस्ते! आप कैसे हैं?", hasMistake: false, bengaliExplanation: "ভালো বলেছেন!" }) }
+            ] } }]
+          }), { status: 200, headers: { "Content-Type": "application/json" } });
+        }
+        if (JSON.stringify(payload.contents).includes("overallScore")) {
+          return new Response(JSON.stringify({
+            candidates: [{ content: { parts: [{ text: JSON.stringify({ overallScore: 82, fluencyScore: 80, grammarScore: 84, vocabularyScore: 80, confidenceScore: 84, strengths: ["Good Hindi"], weaknesses: [], correctedSentences: [], recommendations: [], suggestedExercises: [] }) }] } }]
+          }), { status: 200, headers: { "Content-Type": "application/json" } });
+        }
+        return new Response(JSON.stringify({
+          candidates: [{ content: { parts: [{ text: JSON.stringify({ title: "Hindi Basics", introduction: "Intro", grammarSummary: "SOV", vocabulary: ["नमस्ते"], dialogueLines: ["A: नमस्ते"], exercises: ["Try"], speakingTask: "Speak" }) }] } }]
+        }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      return new Response(JSON.stringify({
+        candidates: [{ content: { parts: [{ text: "REPLY: नमस्ते!\nTIP: OK\nBN: ভালো!\nNATIVE: বাংলা টিপ\nSUGGESTIONS: हाँ|और बताइए|धन्यवाद\nEMOTION: WARM" }] } }]
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+  });
+
+  function makeReqRes(body) {
+    let statusCode = 200;
+    let jsonBody = null;
+    const req = { method: "POST", headers: { authorization: "Bearer token" }, body };
+    const res = {
+      set() {},
+      status(code) { statusCode = code; return res; },
+      send() { return res; },
+      json(data) { jsonBody = data; return res; }
+    };
+    return { req, res, getStatus: () => statusCode, getJson: () => jsonBody };
+  }
+
+  // 1. Bengali user learning Hindi via /ai/tutor (with thought part filtering + history sanitization + thinkingConfig)
+  const tutorCall = makeReqRes({
+    userMessage: "Main Hindi seekh raha hoon",
+    learningLanguage: "Hindi",
+    nativeLanguage: "Bengali",
+    fastMode: true,
+    history: [
+      { role: "model", text: "Leading model turn should be dropped" },
+      { role: "user", text: "Hi 1" },
+      { role: "user", text: "Hi 2" },
+      { role: "model", text: "Namaste!" },
+      { role: "user", text: "Trailing user turn should be dropped" }
+    ]
+  });
+  await aiService.handleAiTutor(tutorCall.req, tutorCall.res);
+  assert.equal(tutorCall.getStatus(), 200);
+  assert.equal(tutorCall.getJson().data.conversationalReply, "नमस्ते! आप कैसे हैं?");
+  const tutorPayload = captured[0].payload;
+  assert.equal(tutorPayload.generationConfig.temperature, undefined);
+  assert.equal(tutorPayload.generationConfig.thinkingConfig.thinkingLevel, "MINIMAL");
+  assert.ok(tutorPayload.generationConfig.maxOutputTokens >= 1536);
+  // Merged history should start with user, alternate, and end with the new user turn
+  assert.equal(tutorPayload.contents[0].role, "user");
+  assert.equal(tutorPayload.contents[0].parts[0].text, "Hi 1\nHi 2");
+  assert.equal(tutorPayload.contents.at(-1).role, "user");
+  const tutorPromptText = JSON.stringify(tutorPayload);
+  assert.match(tutorPromptText, /Hindi/i);
+  assert.match(tutorPromptText, /Bengali/i);
+
+  // 2. Voice call with Hindi learning + English explanation
+  const vcCall = makeReqRes({
+    userMessage: "Aap kaise hain",
+    learningLanguage: "Hindi",
+    nativeLanguage: "English"
+  });
+  await aiService.handleAiVoiceCall(vcCall.req, vcCall.res);
+  assert.equal(vcCall.getStatus(), 200);
+  assert.match(JSON.stringify(captured[1].payload), /Hindi/);
+  assert.ok(captured[1].payload.generationConfig.maxOutputTokens >= 512);
+
+  // 3. Animated tutor with Hindi learning + Bengali explanation
+  const animCall = makeReqRes({
+    userMessage: "Mujhe bazaar jaana hai",
+    learningLanguage: "Hindi",
+    nativeLanguage: "Bengali"
+  });
+  await aiService.handleAiAnimatedTutor(animCall.req, animCall.res);
+  assert.equal(animCall.getStatus(), 200);
+  assert.match(JSON.stringify(captured[2].payload), /Hindi/);
+  assert.match(JSON.stringify(captured[2].payload), /Bengali/);
+
+  // 4. Fluency X-Ray, Lesson Generator, Teacher, Translate, TTS
+  const xrCall = makeReqRes({ transcript: "Main roz subah Hindi bolne ka abhyaas karta hoon", learningLanguage: "Hindi", nativeLanguage: "Bengali" });
+  await aiService.handleAiFluencyXRay(xrCall.req, xrCall.res);
+  assert.equal(xrCall.getStatus(), 200);
+
+  const lgCall = makeReqRes({ topic: "Market bargaining", cefrLevel: "A1", goal: "Daily conversation", durationMinutes: 5, learningLanguage: "Hindi", nativeLanguage: "Bengali" });
+  await aiService.handleAiLessonGenerator(lgCall.req, lgCall.res);
+  assert.equal(lgCall.getStatus(), 200);
+
+  const tCall = makeReqRes({ question: "When do we use ने?", learningLanguage: "Hindi", nativeLanguage: "Bengali" });
+  await aiService.handleAiTeacher(tCall.req, tCall.res);
+  assert.equal(tCall.getStatus(), 200);
+
+  const trCall = makeReqRes({ word: "धन्यवाद", learningLanguage: "Hindi", targetLanguage: "Bengali" });
+  await aiService.handleAiTranslate(trCall.req, trCall.res);
+  assert.equal(trCall.getStatus(), 200);
+
+  const ttsCall = makeReqRes({ text: "नमस्ते", learningLanguage: "Hindi" });
+  await aiService.handleAiTts(ttsCall.req, ttsCall.res);
+  assert.equal(ttsCall.getStatus(), 200);
+  assert.equal(ttsCall.getJson().data.mimeType, "audio/wav");
+});
+
+test("AI proxy classifies upstream failures, falls back on 404/400/MAX_TOKENS, avoids fallback on 403, and returns 503 on auth verifier outage", async () => {
+  const now = () => Date.UTC(2026, 11, 24, 12, 0, 0);
+  const db = makeInMemoryFirestore({
+    "users/u_err": { premiumActive: true, subscriptionTier: "PREMIUM_MONTHLY" },
+    "subscriptions/u_err": {
+      active: true,
+      tier: "PREMIUM_MONTHLY",
+      fairUseDailyAiLimit: 100,
+      expiresAt: FirestoreTimestamp.fromMillis(now() + 86_400_000)
+    }
+  }, now);
+
+  function makeReqRes(body) {
+    let statusCode = 200;
+    let jsonBody = null;
+    const req = { method: "POST", headers: { authorization: "Bearer token" }, body };
+    const res = {
+      set() {},
+      status(code) { statusCode = code; return res; },
+      send() { return res; },
+      json(data) { jsonBody = data; return res; }
+    };
+    return { req, res, getStatus: () => statusCode, getJson: () => jsonBody };
+  }
+
+  // Case A: Auth verifier transient 503 must return 503, NOT 401 "session expired"
+  const outageSvc = createAiProxyService({
+    db,
+    auth: {
+      async verifyIdToken() {
+        const e = new Error("JWKS fetch failed");
+        e.status = 503;
+        throw e;
+      }
+    },
+    serverTimestamp,
+    isTimestamp: isFirestoreTimestamp,
+    getGeminiApiKey: () => "fake-key",
+    getAllowedOrigins: () => new Set(),
+    nowMs: now,
+    fetchFn: async () => { throw new Error("Should not reach Gemini"); }
+  });
+  const outageCall = makeReqRes({ userMessage: "Hi" });
+  await outageSvc.handleAiTutor(outageCall.req, outageCall.res);
+  assert.equal(outageCall.getStatus(), 503);
+  assert.equal(outageCall.getJson().errorCode, "AUTH_VERIFIER_UNAVAILABLE");
+
+  // Case B: Primary returns 404 model not found -> falls back cleanly to secondary model (200)
+  const seenModels404 = [];
+  const fallbackSvc = createAiProxyService({
+    db,
+    auth: { async verifyIdToken() { return { uid: "u_err", email: "e@example.com", email_verified: true }; } },
+    serverTimestamp,
+    isTimestamp: isFirestoreTimestamp,
+    getGeminiApiKey: () => "fake-key",
+    getAllowedOrigins: () => new Set(),
+    nowMs: now,
+    fetchFn: async (url) => {
+      seenModels404.push(url);
+      if (seenModels404.length === 1) {
+        return new Response(JSON.stringify({ error: { code: 404, status: "NOT_FOUND", message: "Model missing" } }), { status: 404 });
+      }
+      return new Response(JSON.stringify({
+        candidates: [{ content: { parts: [{ text: JSON.stringify({ conversationalReply: "Recovered!", hasMistake: false }) }] } }]
+      }), { status: 200 });
+    }
+  });
+  const fbCall = makeReqRes({ userMessage: "Hello" });
+  await fallbackSvc.handleAiTutor(fbCall.req, fbCall.res);
+  assert.equal(fbCall.getStatus(), 200);
+  assert.equal(seenModels404.length, 2);
+  assert.equal(fbCall.getJson().data.conversationalReply, "Recovered!");
+
+  // Case C: 403 invalid key must NOT retry fallback and must NOT leak key text
+  let calls403 = 0;
+  const authErrSvc = createAiProxyService({
+    db,
+    auth: { async verifyIdToken() { return { uid: "u_err", email: "e@example.com", email_verified: true }; } },
+    serverTimestamp,
+    isTimestamp: isFirestoreTimestamp,
+    getGeminiApiKey: () => "AIzaSecretFakeKey1234567890",
+    getAllowedOrigins: () => new Set(),
+    nowMs: now,
+    fetchFn: async () => {
+      calls403++;
+      return new Response(JSON.stringify({
+        error: { code: 403, status: "PERMISSION_DENIED", message: "Bad key AIzaSecretFakeKey1234567890" }
+      }), { status: 403 });
+    }
+  });
+  const err403Call = makeReqRes({ userMessage: "Hello" });
+  await authErrSvc.handleAiTutor(err403Call.req, err403Call.res);
+  assert.equal(calls403, 1);
+  assert.equal(err403Call.getStatus(), 502);
+  assert.equal(err403Call.getJson().errorCode, "UPSTREAM_AUTH_ERROR");
+  assert.ok(!err403Call.getJson().error.includes("AIza"));
+
+  // Case D: 429 rate limit returns honest busy message + UPSTREAM_RATE_LIMITED
+  const rateSvc = createAiProxyService({
+    db,
+    auth: { async verifyIdToken() { return { uid: "u_err", email: "e@example.com", email_verified: true }; } },
+    serverTimestamp,
+    isTimestamp: isFirestoreTimestamp,
+    getGeminiApiKey: () => "fake-key",
+    getAllowedOrigins: () => new Set(),
+    nowMs: now,
+    fetchFn: async () => new Response(JSON.stringify({
+      error: { code: 429, status: "RESOURCE_EXHAUSTED", message: "Quota exceeded" }
+    }), { status: 429 })
+  });
+  const rateCall = makeReqRes({ userMessage: "Hello" });
+  await rateSvc.handleAiTutor(rateCall.req, rateCall.res);
+  assert.equal(rateCall.getStatus(), 503);
+  assert.equal(rateCall.getJson().errorCode, "UPSTREAM_RATE_LIMITED");
+  assert.match(rateCall.getJson().error, /busy/i);
+
+  // Case E: SAFETY block returns 422 UPSTREAM_SAFETY_BLOCK
+  const safetySvc = createAiProxyService({
+    db,
+    auth: { async verifyIdToken() { return { uid: "u_err", email: "e@example.com", email_verified: true }; } },
+    serverTimestamp,
+    isTimestamp: isFirestoreTimestamp,
+    getGeminiApiKey: () => "fake-key",
+    getAllowedOrigins: () => new Set(),
+    nowMs: now,
+    fetchFn: async () => new Response(JSON.stringify({
+      promptFeedback: { blockReason: "SAFETY" },
+      candidates: []
+    }), { status: 200 })
+  });
+  const safetyCall = makeReqRes({ userMessage: "Blocked test" });
+  await safetySvc.handleAiTutor(safetyCall.req, safetyCall.res);
+  assert.equal(safetyCall.getStatus(), 422);
+  assert.equal(safetyCall.getJson().errorCode, "UPSTREAM_SAFETY_BLOCK");
+
+  // Case F: TTS falls back to gemini-3.8-flash-lite-tts on 404
+  const ttsUrls = [];
+  const ttsSvc = createAiProxyService({
+    db,
+    auth: { async verifyIdToken() { return { uid: "u_err", email: "e@example.com", email_verified: true }; } },
+    serverTimestamp,
+    isTimestamp: isFirestoreTimestamp,
+    getGeminiApiKey: () => "fake-key",
+    getAllowedOrigins: () => new Set(),
+    nowMs: now,
+    getModels: () => ({ fast: "gemini-3.5-flash-lite", quality: "gemini-4-hydrogen", tts: "gemini-3.8-flash-tts", ttsFallback: "gemini-3.8-flash-lite-tts" }),
+    fetchFn: async (url) => {
+      ttsUrls.push(url);
+      if (ttsUrls.length === 1) return new Response(JSON.stringify({ error: { code: 404, status: "NOT_FOUND" } }), { status: 404 });
+      return new Response(JSON.stringify({
+        candidates: [{ content: { parts: [{ inlineData: { mimeType: "audio/wav", data: "UklGRg==" } }] } }]
+      }), { status: 200 });
+    }
+  });
+  const ttsFbCall = makeReqRes({ text: "नमस्ते", learningLanguage: "Hindi" });
+  await ttsSvc.handleAiTts(ttsFbCall.req, ttsFbCall.res);
+  assert.equal(ttsFbCall.getStatus(), 200);
+  assert.equal(ttsUrls.length, 2);
+  assert.match(ttsUrls[1], /flash-lite-tts/);
+});
+
+
+

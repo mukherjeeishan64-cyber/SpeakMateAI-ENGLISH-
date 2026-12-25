@@ -1,0 +1,279 @@
+<resources>
+    <string name="app_name">SpeakMate AI</string>
+
+    <!-- Language Selector -->
+    <string name="language_section_title">ऐप और AI भाषा</string>
+    <string name="language_section_subtitle">अपनी पसंदीदा इंटरफ़ेस और AI व्याख्या भाषा चुनें।</string>
+    <string name="language_updated_toast">भाषा बदल दी गई है: %1$s</string>
+    <string name="learning_language_section_title">सीखने की भाषा</string>
+    <string name="learning_language_section_subtitle">आप कौन सी भाषा सीखना चाहते हैं चुनें। व्याख्या ऊपर चुनी गई ऐप भाषा में ही रहेगी।</string>
+    <string name="learning_mode_english_badge">अंग्रेज़ी सीख रहे हैं (A1–C2)</string>
+    <string name="learning_mode_hindi_badge">हिन्दी सीख रहे हैं (A1–C1)</string>
+    <string name="lang_en_name">English</string>
+    <string name="lang_bn_name">বাংলা</string>
+    <string name="lang_hi_name">हिन्दी</string>
+
+    <!-- Notifications & Errors -->
+    <string name="reminder_channel_name">दैनिक अभ्यास रिमाइंडर</string>
+    <string name="reminder_channel_desc">अपने दैनिक अंग्रेजी बोलने और सीखने के लक्ष्यों को पूरा करने के लिए रिमाइंडर।</string>
+    <string name="reminder_notif_title">SpeakMate AI अभ्यास का समय</string>
+    <string name="reminder_notif_body">5 मिनट बोलकर आज की अपनी अंग्रेजी स्ट्रीक बनाए रखें!</string>
+    <string name="error_mic_permission">रियल-टाइम वॉयस अभ्यास और Fluency X-Ray के लिए माइक्रोफोन अनुमति आवश्यक है।</string>
+    <string name="error_speech_unavailable">ऑन-डिवाइस स्पीच रिकग्निशन अभी उपलब्ध नहीं है। आप टेक्स्ट मोड का उपयोग जारी रख सकते हैं।</string>
+
+    <!-- Common Actions -->
+    <string name="action_back">वापस जाएँ</string>
+    <string name="action_back_overview">← ओवरव्यू पर वापस</string>
+    <string name="action_back_dashboard">डैशबोर्ड पर वापस</string>
+    <string name="action_save_profile">प्रोफ़ाइल सहेजें</string>
+    <string name="action_manage_plan">प्लान प्रबंधित करें</string>
+    <string name="action_view_plans">प्लान देखें</string>
+    <string name="action_sign_out">साइन आउट</string>
+    <string name="action_close">बंद करें</string>
+    <string name="action_cancel">रद्द करें</string>
+    <string name="action_delete">हटाएँ</string>
+    <string name="action_reset">रीसेट करें</string>
+    <string name="action_submit_report">रिपोर्ट भेजें</string>
+    <string name="action_controls">नियंत्रण</string>
+    <string name="action_refresh">रीफ़्रेश</string>
+    <string name="action_done">पूर्ण</string>
+
+    <!-- Bottom Navigation -->
+    <string name="nav_home">होम</string>
+    <string name="nav_tutor">ट्यूटर</string>
+    <string name="nav_course">कोर्स</string>
+    <string name="nav_xray">एक्स-रे</string>
+    <string name="nav_profile">प्रोफ़ाइल</string>
+    <string name="nav_plans">प्लान</string>
+    <string name="nav_paywall">सब्सक्रिप्शन</string>
+    <string name="nav_profile_support">प्रोफ़ाइल व सहायता</string>
+
+    <!-- Screen Titles -->
+    <string name="title_tutor">AI स्पीकिंग ट्यूटर</string>
+    <string name="title_voice_call">लाइव AI वॉयस कॉल</string>
+    <string name="title_animated_tutor">एनिमेटेड AI ट्यूटर</string>
+    <string name="title_course">अंग्रेजी कोर्स</string>
+    <string name="title_lesson_study">लेसन अध्ययन</string>
+    <string name="title_fluency_xray">60 सेकंड फ़्लुएंसी एक्स-रे</string>
+    <string name="title_grammar">ग्रामर मास्टर</string>
+    <string name="title_vocabulary">वोकैबुलरी बिल्डर</string>
+    <string name="title_reading_lab">रीडिंग लैब</string>
+    <string name="title_lesson_gen">AI लेसन जनरेटर</string>
+    <string name="title_ai_teacher">AI अंग्रेजी शिक्षक</string>
+    <string name="title_assessments">टेस्ट और मूल्यांकन</string>
+    <string name="title_progress">प्रगति और रैंक</string>
+    <string name="title_plans_billing">प्लान और बिलिंग</string>
+    <string name="title_profile_settings">प्रोफ़ाइल और सेटिंग्स</string>
+    <string name="title_admin_dashboard">एडमिन डैशबोर्ड</string>
+    <string name="title_staff_console">स्टाफ़ कंसोल</string>
+    <string name="badge_admin">एडमिन</string>
+    <string name="badge_staff">स्टाफ़</string>
+
+    <!-- Splash / Login / Notification Gate -->
+    <string name="splash_tap_continue">आगे बढ़ने के लिए कहीं भी टैप करें</string>
+    <string name="welcome_badge">SpeakMate AI प्रो</string>
+    <string name="welcome_banner_caption">प्रशिक्षित AI स्पीकिंग ट्यूटर • वॉयस + বাংলা / हिन्दी कोच</string>
+    <string name="welcome_slide_1_title">उन्नत AI अंग्रेजी कोच</string>
+    <string name="welcome_slide_1_desc">IELTS, ऑफिस और दैनिक फ़्लुएंसी के लिए तैयार — गहरे व्याकरण विश्लेषण, मुहावरों और हिंदी, बंगाली व अंग्रेजी व्याख्या के साथ।</string>
+    <string name="welcome_slide_2_title">अत्यंत तेज़ रियल-टाइम वॉयस उत्तर</string>
+    <string name="welcome_slide_2_desc">प्राकृतिक AI आवाज़ और हैंड्स-फ़्री माइक अभ्यास के साथ तुरंत ट्यूटर जवाब।</string>
+    <string name="welcome_slide_3_title">60 सेकंड फ़्लुएंसी एक्स-रे</string>
+    <string name="welcome_slide_3_desc">60 सेकंड तक बोलें और बोलने की गति (WPM), फ़िलर शब्दों, शब्दावली और व्याकरण पर सटीक फ़ीडबैक पाएँ।</string>
+    <string name="welcome_slide_4_title">A1 से C2 तक 120+ लेसन</string>
+    <string name="welcome_slide_4_desc">संरचित पाठ्यक्रम, ग्रामर मास्टर, फ़्लैशकार्ड, रीडिंग लैब और व्यक्तिगत AI लेसन।</string>
+    <string name="welcome_next_feature">अगला फ़ीचर (%1$d/%2$d)</string>
+    <string name="welcome_firebase_sync">Firebase Auth और Cloud Firestore से सुरक्षित रूप से सिंक।</string>
+    <string name="welcome_sound_mute_desc">स्वागत ध्वनि चलाएँ / म्यूट करें</string>
+    <string name="welcome_sound_unmute_desc">ध्वनि चालू करें</string>
+
+    <string name="notif_gate_step">चरण 1 • दैनिक बोलने की आदत</string>
+    <string name="notif_gate_title">दैनिक रिमाइंडर नोटिफिकेशन की अनुमति दें</string>
+    <string name="notif_gate_desc">नियमित अंग्रेजी बोलने की आदत बनाएँ। अपने पसंदीदा समय पर रिमाइंडर पाने के लिए नोटिफिकेशन चालू करें।</string>
+    <string name="notif_gate_choose_time">अपने दैनिक अभ्यास का समय चुनें</string>
+    <string name="notif_gate_nudge_note">दिन में केवल एक रिमाइंडर — कोई स्पैम नहीं, सेटिंग्स में कभी भी बदलें।</string>
+    <string name="notif_gate_denied_title">दैनिक रिमाइंडर के लिए नोटिफिकेशन अनुमति आवश्यक है</string>
+    <string name="notif_gate_denied_desc">Android ने नोटिफिकेशन ब्लॉक किया है। फिर से टैप करें या सिस्टम सेटिंग्स में जाकर नोटिफिकेशन चालू करें।</string>
+    <string name="notif_gate_open_settings">नोटिफिकेशन सेटिंग्स खोलें</string>
+    <string name="notif_gate_allow_btn">नोटिफिकेशन अनुमति दें और जारी रखें</string>
+    <string name="notif_gate_required_note">आपकी दैनिक अंग्रेजी स्ट्रीक सुरक्षित रखने के लिए आवश्यक</string>
+    <string name="time_slot_8am">सुबह 8:00 • प्रातः</string>
+    <string name="time_slot_1pm">दोपहर 1:00 • दोपहर</string>
+    <string name="time_slot_7pm">शाम 7:00 • संध्या</string>
+    <string name="time_slot_8pm">रात 8:00 • दैनिक आदत</string>
+    <string name="time_slot_930pm">रात 9:30 • रात्रि</string>
+
+    <!-- Paywall & Subscriptions -->
+    <string name="paywall_unlock_title">SpeakMate AI अनलॉक करें</string>
+    <string name="paywall_unlock_desc">सभी लेसन, AI ट्यूटर, स्पीकिंग अभ्यास और फ़्लुएंसी विश्लेषण के लिए एक सक्रिय वन-डे ट्रायल या प्रीमियम सब्सक्रिप्शन आवश्यक है।</string>
+    <string name="paywall_feature_1">120+ संरचित A1–C2 अंग्रेजी लेसन</string>
+    <string name="paywall_feature_2">बंगाली व हिंदी कोच सहित रियल-टाइम AI स्पीकिंग ट्यूटर</string>
+    <string name="paywall_feature_3">लाइव वॉयस कॉल और 60 सेकंड फ़्लुएंसी एक्स-रे</string>
+    <string name="paywall_feature_4">ग्रामर मास्टर, वोकैबुलरी और रीडिंग लैब</string>
+    <string name="paywall_plans_unavailable">प्लान अस्थायी रूप से अनुपलब्ध हैं। प्लान प्रकाशित होने तक भुगतान सुरक्षित रूप से बंद है।</string>
+    <string name="paywall_promo_returning">मासिक प्रीमियम ₹99 / 30 दिन से शुरू • कोई ऑटो-डेबिट नहीं।</string>
+    <string name="paywall_promo_new">नए खाते 1 दिन का ट्रायल ₹1 (एक बार) या मासिक प्रीमियम ₹99 / 30 दिन शुरू कर सकते हैं।</string>
+    <string name="plans_choose_title">अपना प्लान चुनें</string>
+    <string name="plans_paywall_subtitle">सभी लेसन, स्पीकिंग अभ्यास और AI कोचिंग के लिए सक्रिय वन-डे ट्रायल या प्रीमियम प्लान आवश्यक है। तुरंत प्रीपेड UPI पास — कोई ऑटो-डेबिट नहीं।</string>
+    <string name="plans_subtitle">FamGateway द्वारा संचालित त्वरित प्रीपेड UPI पास। सर्वर-सत्यापित सक्रियण और स्वतः समाप्ति — कोई छिपा हुआ शुल्क नहीं।</string>
+    <string name="plans_load_error">अभी सब्सक्रिप्शन प्लान लोड नहीं हो सके (%1$s)। कृपया अपना इंटरनेट कनेक्शन जाँचें।</string>
+    <string name="plans_none_published">फ़िलहाल कोई सब्सक्रिप्शन प्लान प्रकाशित नहीं है। बाद में देखें या ishanmukherjee60@gmail.com पर संपर्क करें।</string>
+    <string name="plans_included_title">हर सक्रिय प्लान में शामिल</string>
+    <string name="plans_included_1">संरचित A1–C2 पाठ्यक्रम (120+ लेसन)</string>
+    <string name="plans_included_2">बंगाली व हिंदी कोच सहित रियल-टाइम AI स्पीकिंग ट्यूटर</string>
+    <string name="plans_included_3">लाइव AI वॉयस कॉल और एनिमेटेड ट्यूटर</string>
+    <string name="plans_included_4">60 सेकंड फ़्लुएंसी एक्स-रे और उच्चारण सुझाव</string>
+    <string name="plans_included_5">ग्रामर मास्टर, वोकैबुलरी और रीडिंग लैब</string>
+    <string name="plans_included_6">AI लेसन जनरेटर, टेस्ट और प्रगति ट्रैकिंग</string>
+    <string name="plans_included_7">100% विज्ञापन-मुक्त अनुभव • कोई ऑटो-डेबिट नहीं</string>
+    <string name="tier_trial_1day">एक दिन का ट्रायल</string>
+    <string name="tier_weekly">साप्ताहिक प्रीमियम</string>
+    <string name="tier_monthly">मासिक प्रीमियम</string>
+    <string name="tier_yearly">वार्षिक प्रीमियम</string>
+    <string name="tier_none">कोई सक्रिय प्लान नहीं</string>
+    <string name="payment_creating_title">UPI पेमेंट सत्र बनाया जा रहा है...</string>
+    <string name="payment_creating_desc">%1$s के लिए सुरक्षित QR कोड तैयार हो रहा है।</string>
+    <string name="payment_complete_title">UPI भुगतान पूरा करें</string>
+    <string name="payment_order_expires">ऑर्डर आईडी: %1$s  •  समय शेष %2$s</string>
+    <string name="payment_payee_upi">प्राप्तकर्ता UPI: %1$s</string>
+    <string name="payment_auto_checking">हर 4 सेकंड में भुगतान की स्थिति जाँची जा रही है। प्रीमियम केवल सर्वर सत्यापन के बाद चालू होगा।</string>
+    <string name="payment_open_upi_btn">UPI ऐप खोलें (%1$s)</string>
+    <string name="payment_no_upi_app">कोई UPI ऐप नहीं मिला। QR कोड स्कैन करें या वेब चेकआउट उपयोग करें।</string>
+    <string name="payment_open_browser_error">ब्राउज़र चेकआउट नहीं खुल सका।</string>
+
+    <!-- Access Gates & Maintenance -->
+    <string name="gate_banned_title">खाता निलंबित</string>
+    <string name="gate_banned_desc">एडमिनिस्ट्रेटर द्वारा आपका खाता निलंबित कर दिया गया है। यदि यह त्रुटि है, तो कृपया सहायता टीम से संपर्क करें।</string>
+    <string name="gate_maintenance_title">निर्धारित रखरखाव</string>
+    <string name="gate_maintenance_desc">SpeakMate AI में अभी रखरखाव और अपडेट चल रहा है। कृपया कुछ देर बाद पुनः प्रयास करें।</string>
+    <string name="maintenance_admin_preview">रखरखाव मोड सक्रिय (एडमिन प्रीव्यू)</string>
+    <string name="maintenance_staff_preview">रखरखाव मोड सक्रिय (स्टाफ़ प्रीव्यू)</string>
+    <string name="module_paused_title">%1$s अस्थायी रूप से बंद</string>
+    <string name="module_paused_desc">यह मॉड्यूल अस्थायी रूप से एडमिन द्वारा बंद किया गया है। बाकी सभी कोर्स और टूल खुले हैं।</string>
+
+    <!-- Dashboard -->
+    <string name="dashboard_offline_banner">ऑफ़लाइन मोड: डाउनलोड किए गए लेसन और अभ्यास उपलब्ध हैं।</string>
+    <string name="dashboard_welcome_back">स्वागत है, %1$s</string>
+    <string name="dashboard_level_goal">CEFR %1$s • लक्ष्य %2$d मिनट/दिन</string>
+    <string name="dashboard_paused_admin">एडमिन द्वारा बंद</string>
+    <string name="module_course_title">120+ कोर्स</string>
+    <string name="module_course_done">%1$d/120 पूर्ण</string>
+    <string name="module_grammar_title">ग्रामर मास्टर</string>
+    <string name="module_grammar_sub">16 विषय + AI</string>
+    <string name="module_vocab_title">शब्दावली</string>
+    <string name="module_vocab_sub">फ़्लैशकार्ड व SRS</string>
+    <string name="module_reading_title">रीडिंग लैब</string>
+    <string name="module_reading_sub">टैप कर अनुवाद करें</string>
+    <string name="module_lesson_gen_title">AI लेसन जन</string>
+    <string name="module_lesson_gen_sub">कस्टम लेसन</string>
+    <string name="module_ai_teacher_title">AI शिक्षक</string>
+    <string name="module_ai_teacher_sub">कुछ भी पूछें</string>
+    <string name="module_tests_title">टेस्ट और क्विज़</string>
+    <string name="module_tests_sub">प्लेसमेंट व साप्ताहिक</string>
+    <string name="module_progress_title">प्रगति व XP</string>
+    <string name="module_progress_sub_lb">बैज और रैंक</string>
+    <string name="module_progress_sub_personal">व्यक्तिगत आँकड़े</string>
+
+    <!-- Profile & Settings -->
+    <string name="settings_display_name">प्रदर्शित नाम</string>
+    <string name="settings_cefr_level">CEFR स्तर</string>
+    <string name="settings_daily_reminder">दैनिक सीखने का रिमाइंडर</string>
+    <string name="settings_daily_alert_at">दैनिक अलर्ट %1$d:%2$s बजे</string>
+    <string name="settings_send_sample_notif">सैंपल रिमाइंडर नोटिफिकेशन भेजें</string>
+    <string name="settings_appearance_audio">थीम और ऑडियो</string>
+    <string name="settings_theme_system">सिस्टम</string>
+    <string name="settings_theme_light">लाइट</string>
+    <string name="settings_theme_dark">डार्क</string>
+    <string name="settings_dynamic_colors">Material You डायनामिक रंग</string>
+    <string name="settings_tts_speed">डिफ़ॉल्ट TTS गति: %1$s</string>
+    <string name="settings_startup_sound">स्टार्टअप और UI साउंड इफ़ेक्ट</string>
+    <string name="settings_leaderboard_opt_in">पब्लिक लीडरबोर्ड में शामिल हों</string>
+    <string name="settings_admin_card_desc">उपयोगकर्ता, स्टाफ़ भूमिकाएँ, घोषणाएँ, लेसन, शब्दावली, रिपोर्ट और ऐप कॉन्फ़िग प्रबंधित करें।</string>
+    <string name="settings_staff_card_title">स्टाफ़ मॉडरेशन डैशबोर्ड</string>
+    <string name="settings_staff_card_desc">शिक्षार्थी, घोषणाएँ, लेसन, शब्दावली और रिपोर्ट मॉडरेट करें।</string>
+    <string name="settings_report_title">समस्या रिपोर्ट करें</string>
+    <string name="settings_report_category">श्रेणी</string>
+    <string name="settings_report_desc">समस्या का विवरण लिखें</string>
+    <string name="settings_account_privacy">खाता और गोपनीयता</string>
+    <string name="settings_export_data">मेरा सीखने का डेटा एक्सपोर्ट करें</string>
+    <string name="settings_delete_account">मेरा क्लाउड डेटा और खाता हटाएँ</string>
+    <string name="settings_export_dialog_title">आपका SpeakMate AI डेटा सारांश</string>
+    <string name="settings_delete_dialog_title">खाता डेटा हटाएँ?</string>
+    <string name="settings_delete_dialog_body">यह आपकी क्लाउड प्रगति, शब्दावली, फ़्लुएंसी रिपोर्ट और प्रोफ़ाइल को Firestore से स्थायी रूप से हटा देगा।</string>
+
+    <!-- Checkout, Subscription Status & Payment History -->
+    <string name="payment_open_hosted_checkout">होस्टेड चेकआउट खोलें</string>
+    <string name="payment_verify_now">भुगतान कर दिया — अभी सत्यापित करें</string>
+    <string name="payment_cancel">भुगतान रद्द करें</string>
+    <string name="payment_verifying_title">भुगतान सुरक्षित रूप से सत्यापित हो रहा है...</string>
+    <string name="payment_verifying_desc">ऑर्डर %1$s के बैंक UTR और राशि की पुष्टि सर्वर से की जा रही है।</string>
+    <string name="payment_verified_cd">भुगतान सत्यापित</string>
+    <string name="payment_verified_title">भुगतान सत्यापित!</string>
+    <string name="payment_tier_active">%1$s अब सक्रिय है।</string>
+    <string name="payment_order_id_line">ऑर्डर आईडी: %1$s</string>
+    <string name="payment_utr_line">UTR: %1$s</string>
+    <string name="payment_valid_until_line">वैधता: %1$s</string>
+    <string name="payment_continue_learning">सीखना जारी रखें</string>
+    <string name="payment_not_completed_title">भुगतान पूरा नहीं हुआ</string>
+    <string name="payment_retry_verify">भुगतान की स्थिति फिर से जाँचें</string>
+    <string name="payment_back_to_plans">प्लान पर वापस जाएँ</string>
+    <string name="payment_help_email">सहायता चाहिए? अपने ऑर्डर आईडी के साथ ishanmukherjee60@gmail.com पर ईमेल करें।</string>
+    <string name="sub_active_prefix">सक्रिय: %1$s</string>
+    <string name="sub_trial_expired">1-दिन का ट्रायल समाप्त हुआ</string>
+    <string name="sub_none_active">कोई सक्रिय सब्सक्रिप्शन नहीं</string>
+    <string name="sub_expires_hours">समाप्ति %1$s (%2$d घंटे शेष) • ऑटो-डेबिट नहीं</string>
+    <string name="sub_expires_days">समाप्ति %1$s (%2$d दिन शेष)</string>
+    <string name="sub_active_desc">असीमित AI ट्यूटर, सभी लेसन, Fluency X-Ray और विज्ञापन-मुक्त सीखना।</string>
+    <string name="sub_trial_expired_desc">सीखना जारी रखने के लिए साप्ताहिक, मासिक या वार्षिक प्रीमियम चुनें।</string>
+    <string name="sub_none_desc">सभी लेसन, AI ट्यूटर और स्पीकिंग टूल अनलॉक करने के लिए नीचे कोई प्लान चुनें।</string>
+    <string name="sub_sync_cd">सब्सक्रिप्शन सिंक करें</string>
+    <string name="sub_renew_note">नोट: समय से पहले रिन्यू करने पर अतिरिक्त दिन आपकी वर्तमान समाप्ति तिथि में जुड़ जाते हैं — कोई भुगतान किए गए दिन नहीं खोते।</string>
+    <string name="plan_period_trial">/ 1 दिन (एकबारगी ट्रायल • ऑटो-डेबिट नहीं)</string>
+    <string name="plan_period_days">/ %1$d दिन (प्रीपेड UPI पास)</string>
+    <string name="plan_ai_limit">%1$d AI अनुरोध / दिन (फ़ेयर-यूज़)</string>
+    <string name="plan_unavailable_btn">प्लान अस्थायी रूप से अनुपलब्ध</string>
+    <string name="plan_merchant_pending_btn">चेकआउट रुका हुआ है (मर्चेंट सेटअप लंबित)</string>
+    <string name="plan_purchase_unavailable_btn">खरीद अनुपलब्ध</string>
+    <string name="plan_start_trial_btn">UPI से %1$s ट्रायल शुरू करें</string>
+    <string name="plan_extend_btn">UPI से %1$s बढ़ाएँ</string>
+    <string name="plan_subscribe_btn">सब्सक्राइब करें — %1$s (UPI)</string>
+    <string name="trial_ineligible_used">इस खाते पर आपका एकबारगी ₹1 एक-दिन का ट्रायल पहले ही उपयोग हो चुका है। जारी रखने के लिए साप्ताहिक, मासिक या वार्षिक प्रीमियम चुनें।</string>
+    <string name="trial_ineligible_history">₹1 एक-दिन का ट्रायल केवल उन नए खातों के लिए है जिनका पहले कोई पेड प्लान नहीं रहा है।</string>
+    <string name="trial_ineligible_not_new">₹1 एक-दिन का ट्रायल केवल नए पंजीकृत खातों के लिए उपलब्ध है। पूर्ण एक्सेस के लिए नीचे कोई प्रीमियम प्लान चुनें।</string>
+    <string name="plans_unavailable_title">प्लान अस्थायी रूप से अनुपलब्ध</string>
+    <string name="plans_unavailable_note">कम से कम एक प्रकाशित प्लान उपलब्ध होने तक खरीद सुरक्षित रूप से बंद है। मौजूदा सब्सक्राइबर्स का एक्सेस जारी रहेगा।</string>
+    <string name="plans_unavailable_disabled_btn">खरीद बंद</string>
+    <string name="payment_security_title">सर्वर-सत्यापित UPI भुगतान</string>
+    <string name="payment_security_body">FamGateway UPI द्वारा संचालित। प्रीपेड पास कभी ऑटो-डेबिट नहीं होते। सुरक्षा के लिए मर्चेंट कुंजी और सब्सक्रिप्शन सक्रियण सर्वर-सत्यापित रहते हैं। रिफ़ंड के लिए सपोर्ट (ishanmukherjee60@gmail.com) से संपर्क करें।</string>
+    <string name="payment_history_title">भुगतान इतिहास</string>
+    <string name="payment_history_empty">अभी कोई भुगतान ऑर्डर नहीं है। आपकी सत्यापित UPI रसीदें यहाँ दिखाई देंगी।</string>
+    <string name="payment_refund_prefix">रिफ़ंड: %1$s</string>
+    <string name="payment_receipt_error">रसीद नहीं खुल सकी।</string>
+    <string name="payment_download_receipt">PDF रसीद डाउनलोड करें</string>
+    <string name="payment_verify_action">सत्यापित करें</string>
+    <string name="plans_loading">उपलब्ध प्लान लोड हो रहे हैं...</string>
+
+    <!-- Onboarding & Placement -->
+    <string name="onboarding_title">अपनी पढ़ाई व्यक्तिगत बनाएँ</string>
+    <string name="onboarding_subtitle">AI व्याख्या, दैनिक लक्ष्य और बांग्ला व हिन्दी सहायता सेट करें।</string>
+    <string name="onboarding_photo_cd">प्रोफ़ाइल फ़ोटो</string>
+    <string name="onboarding_select_photo_cd">प्रोफ़ाइल फ़ोटो चुनें</string>
+    <string name="onboarding_username_label">उपयोगकर्ता नाम</string>
+    <string name="onboarding_native_lang">मातृभाषा</string>
+    <string name="onboarding_learning_goals">सीखने के लक्ष्य</string>
+    <string name="onboarding_daily_goal">दैनिक अभ्यास लक्ष्य</string>
+    <string name="onboarding_minutes_short">%1$dमि</string>
+    <string name="onboarding_self_level">स्व-आकलित अंग्रेज़ी स्तर</string>
+    <string name="onboarding_continue_placement">प्लेसमेंट चेक पर आगे बढ़ें</string>
+    <string name="onboarding_placement_title">प्रारंभिक प्लेसमेंट चेक (%1$d/%2$d)</string>
+    <string name="onboarding_placement_subtitle">इन त्वरित प्रश्नों का उत्तर दें ताकि SpeakMate AI आपके लिए सही CEFR स्तर सुझा सके।</string>
+    <string name="onboarding_use_level">%1$s स्तर उपयोग करें</string>
+    <string name="onboarding_next">अगला</string>
+    <string name="onboarding_finish_test">टेस्ट पूरा करें</string>
+    <string name="onboarding_recommended_level">अनुशंसित स्तर: %1$s</string>
+    <string name="onboarding_path_title">आपका व्यक्तिगत सीखने का मार्ग</string>
+    <string name="onboarding_path_a">बिगिनर व दैनिक बातचीत की नींव + गाइडेड AI स्पीकिंग ट्यूटर + बांग्ला व हिन्दी व्याकरण सहायता।</string>
+    <string name="onboarding_path_b">इंटरमीडिएट फ़्लुएंसी + 60-सेकंड Fluency X-Ray + बिज़नेस व इंटरव्यू अभ्यास।</string>
+    <string name="onboarding_path_c">एडवांस्ड C1–C2 अभिव्यक्ति, एग्ज़ीक्यूटिव कम्युनिकेशन व सहज वाद-विवाद।</string>
+    <string name="onboarding_target_summary">दैनिक लक्ष्य: %1$d मिनट/दिन • सहायता: %2$s</string>
+    <string name="onboarding_launch_btn">SpeakMate AI शुरू करें</string>
+</resources>

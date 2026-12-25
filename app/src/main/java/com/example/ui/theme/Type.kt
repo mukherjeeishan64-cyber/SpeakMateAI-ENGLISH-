@@ -22,6 +22,20 @@ val JakartaBodyFont = FontFamily(
     Font(R.font.plus_jakarta_sans, FontWeight.Bold)
 )
 
+val NotoSansBengaliFont = FontFamily(
+    Font(R.font.noto_sans_bengali, FontWeight.Normal),
+    Font(R.font.noto_sans_bengali, FontWeight.Medium),
+    Font(R.font.noto_sans_bengali, FontWeight.SemiBold),
+    Font(R.font.noto_sans_bengali, FontWeight.Bold)
+)
+
+val NotoSansDevanagariFont = FontFamily(
+    Font(R.font.noto_sans_devanagari, FontWeight.Normal),
+    Font(R.font.noto_sans_devanagari, FontWeight.Medium),
+    Font(R.font.noto_sans_devanagari, FontWeight.SemiBold),
+    Font(R.font.noto_sans_devanagari, FontWeight.Bold)
+)
+
 val SpeakMateTypography = Typography(
     displayLarge = TextStyle(
         fontFamily = NunitoDisplayFont,
@@ -85,3 +99,22 @@ val SpeakMateTypography = Typography(
         letterSpacing = 0.4.sp
     )
 )
+
+fun typographyForLanguage(languageCode: String): Typography {
+    val indicFont = when {
+        languageCode.startsWith("bn", ignoreCase = true) -> NotoSansBengaliFont
+        languageCode.startsWith("hi", ignoreCase = true) -> NotoSansDevanagariFont
+        else -> return SpeakMateTypography
+    }
+    return Typography(
+        displayLarge = SpeakMateTypography.displayLarge.copy(fontFamily = indicFont, lineHeight = 48.sp, letterSpacing = 0.sp),
+        headlineLarge = SpeakMateTypography.headlineLarge.copy(fontFamily = indicFont, lineHeight = 40.sp, letterSpacing = 0.sp),
+        headlineMedium = SpeakMateTypography.headlineMedium.copy(fontFamily = indicFont, lineHeight = 34.sp, letterSpacing = 0.sp),
+        titleLarge = SpeakMateTypography.titleLarge.copy(fontFamily = indicFont, lineHeight = 29.sp, letterSpacing = 0.sp),
+        titleMedium = SpeakMateTypography.titleMedium.copy(fontFamily = indicFont, lineHeight = 26.sp, letterSpacing = 0.sp),
+        bodyLarge = SpeakMateTypography.bodyLarge.copy(fontFamily = indicFont, lineHeight = 27.sp, letterSpacing = 0.sp),
+        bodyMedium = SpeakMateTypography.bodyMedium.copy(fontFamily = indicFont, lineHeight = 23.sp, letterSpacing = 0.sp),
+        labelLarge = SpeakMateTypography.labelLarge.copy(fontFamily = indicFont, lineHeight = 23.sp, letterSpacing = 0.sp),
+        labelMedium = SpeakMateTypography.labelMedium.copy(fontFamily = indicFont, lineHeight = 19.sp, letterSpacing = 0.sp)
+    )
+}

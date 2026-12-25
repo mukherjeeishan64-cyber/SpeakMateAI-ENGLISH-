@@ -74,6 +74,7 @@ val SpeakMateShapes = Shapes(
 fun SpeakMateTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     dynamicColor: Boolean = false,
+    languageCode: String = "en",
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
@@ -87,7 +88,7 @@ fun SpeakMateTheme(
 
     MaterialTheme(
         colorScheme = colorScheme,
-        typography = SpeakMateTypography,
+        typography = typographyForLanguage(languageCode),
         shapes = SpeakMateShapes,
         content = content
     )

@@ -65,13 +65,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import com.example.R
 import com.example.auth.signOut
+import com.example.core.AppLanguage
+import com.example.core.LanguageSelectorCard
+import com.example.core.LearningLanguage
+import com.example.core.LearningLanguageSelectorCard
 import com.example.core.ReminderScheduler
 import com.example.data.model.AppConfig
 import com.example.data.model.UserProfile
@@ -144,18 +150,18 @@ fun SubscriptionPlansScreen(
                     onClick = onBack,
                     modifier = Modifier.testTag("plans_back_to_paywall_button")
                 ) {
-                    Text("← Back to Overview")
+                    Text(stringResource(R.string.action_back_overview))
                 }
             }
             Text(
-                if (isPaywallMode) "Choose Your Plan" else "Plans & Billing",
+                if (isPaywallMode) stringResource(R.string.plans_choose_title) else stringResource(R.string.title_plans_billing),
                 style = MaterialTheme.typography.headlineMedium
             )
             Text(
                 if (isPaywallMode) {
-                    "An active One-Day Trial or Premium plan is required to access all lessons, speaking practice, and AI coaching. Instant prepaid UPI passes — no auto-debit."
+                    stringResource(R.string.plans_paywall_subtitle)
                 } else {
-                    "Instant prepaid UPI passes powered by FamGateway. Server-verified activation with automatic expiry — no hidden auto-debits."
+                    stringResource(R.string.plans_subtitle)
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -190,7 +196,7 @@ fun SubscriptionPlansScreen(
             }
             is UiState.Error -> {
                 item {
-                    PlansUnavailableCard("Could not load subscription plans right now (${ps.message}). Please check your connection and try again.")
+                    PlansUnavailableCard(stringResource(R.string.plans_load_error, ps.message))
                 }
             }
             is UiState.Success -> {
@@ -213,7 +219,7 @@ fun SubscriptionPlansScreen(
                 }
                 if (allPublished.isEmpty() || visiblePlans.isEmpty()) {
                     item {
-                        PlansUnavailableCard("No subscription plans are currently published. Please check back soon or contact ishanmukherjee60@gmail.com.")
+                        PlansUnavailableCard(stringResource(R.string.plans_none_published))
                     }
                 } else {
                     items(visiblePlans, key = { it.planId.ifBlank { it.id } }) { plan ->
@@ -235,14 +241,14 @@ fun SubscriptionPlansScreen(
         item {
             ClayCard(Modifier.fillMaxWidth(), cornerRadius = 24.dp, shadowElevation = 9.dp) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Included With Every Active Plan", style = MaterialTheme.typography.titleMedium)
-                    PlanIncludedRow("Structured A1–C2 Curriculum (120+ Lessons)")
-                    PlanIncludedRow("Real-Time AI Speaking Tutor & Bengali Coach")
-                    PlanIncludedRow("Live AI Voice Call & Animated Tutor")
-                    PlanIncludedRow("60-Second Fluency X-Ray & Pronunciation Tips")
-                    PlanIncludedRow("Grammar Master, Vocabulary Builder & Reading Lab")
-                    PlanIncludedRow("AI Lesson Generator, Assessments & Progress Tracking")
-                    PlanIncludedRow("100% Ad-Free Experience • No Auto-Debit")
+                    Text(stringResource(R.string.plans_included_title), style = MaterialTheme.typography.titleMedium)
+                    PlanIncludedRow(stringResource(R.string.plans_included_1))
+                    PlanIncludedRow(stringResource(R.string.plans_included_2))
+                    PlanIncludedRow(stringResource(R.string.plans_included_3))
+                    PlanIncludedRow(stringResource(R.string.plans_included_4))
+                    PlanIncludedRow(stringResource(R.string.plans_included_5))
+                    PlanIncludedRow(stringResource(R.string.plans_included_6))
+                    PlanIncludedRow(stringResource(R.string.plans_included_7))
                 }
             }
         }
@@ -267,7 +273,7 @@ fun SubscriptionPlansScreen(
                     onClick = onSignOut,
                     modifier = Modifier.fillMaxWidth().testTag("paywall_sign_out_button")
                 ) {
-                    Text("Sign Out")
+                    Text(stringResource(R.string.action_sign_out))
                 }
             }
         }
@@ -288,7 +294,8 @@ fun ProfileSettingsScreen(
     viewModel: SpeakMateViewModel,
     onOpenSubscription: () -> Unit,
     onOpenAdmin: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    selectedLanguage: AppLanguage? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -337,7 +344,26 @@ fun ProfileSettingsScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            Text("Profile & Settings", style = MaterialTheme.typography.headlineMedium)
+            Text(stringResource(R.string.title_profile_settings), style = MaterialTheme.typography.headlineMedium)
+        }
+
+        // App & AI Explanation Language Selector (English / বাংলা / हिन्दी)
+        item {
+            val resolvedLanguage = selectedLanguage
+                ?: if (prefs.appLanguage.isNotBlank()) AppLanguage.fromCode(prefs.appLanguage) else AppLanguage.ENGLISH
+            LanguageSelectorCard(
+                selectedLanguage = resolvedLanguage,
+                onSelectLanguage = { lang -> viewModel.setAppLanguage(lang) }
+            )
+        }
+
+        // Independent Target Learning Language Selector (English / हिन्दी)
+        item {
+            val resolvedLearningLanguage = LearningLanguage.fromCode(prefs.learningLanguage)
+            LearningLanguageSelectorCard(
+                selectedLearningLanguage = resolvedLearningLanguage,
+                onSelectLearningLanguage = { lang -> viewModel.setLearningLanguage(lang) }
+            )
         }
 
         // Profile Photo + Username + Level
@@ -376,7 +402,7 @@ fun ProfileSettingsScreen(
                             OutlinedTextField(
                                 value = usernameInput,
                                 onValueChange = { usernameInput = it },
-                                label = { Text("Display Name") },
+                                label = { Text(stringResource(R.string.settings_display_name)) },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth()
                             )
@@ -384,13 +410,13 @@ fun ProfileSettingsScreen(
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         ClayButton(
-                            text = "Save Profile",
+                            text = stringResource(R.string.action_save_profile),
                             height = 46.dp,
                             onClick = { viewModel.updateSettingsProfile(username = usernameInput) },
                             modifier = Modifier.weight(1f)
                         )
                         ClayButton(
-                            text = if (viewModel.isEffectivePremiumActive(profile)) "Manage Plan" else "View Plans",
+                            text = if (viewModel.isEffectivePremiumActive(profile)) stringResource(R.string.action_manage_plan) else stringResource(R.string.action_view_plans),
                             containerColor = Gold500,
                             contentColor = Sapphire950,
                             height = 46.dp,
@@ -398,7 +424,7 @@ fun ProfileSettingsScreen(
                             modifier = Modifier.weight(1f)
                         )
                     }
-                    Text("CEFR Level", style = MaterialTheme.typography.titleMedium)
+                    Text(stringResource(R.string.settings_cefr_level), style = MaterialTheme.typography.titleMedium)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf("A1", "A2", "B1", "B2", "C1", "C2").forEach { lvl ->
                             ClayChip(
@@ -426,9 +452,9 @@ fun ProfileSettingsScreen(
                             Icon(Icons.Default.NotificationsActive, contentDescription = null, tint = Teal500)
                             Spacer(Modifier.width(8.dp))
                             Column {
-                                Text("Daily Learning Reminder", style = MaterialTheme.typography.titleMedium)
+                                Text(stringResource(R.string.settings_daily_reminder), style = MaterialTheme.typography.titleMedium)
                                 Text(
-                                    "Daily alert at ${profile.reminderHour}:$formattedMin",
+                                    stringResource(R.string.settings_daily_alert_at, profile.reminderHour.toInt(), formattedMin),
                                     style = MaterialTheme.typography.labelMedium
                                 )
                             }
@@ -476,7 +502,7 @@ fun ProfileSettingsScreen(
                         }
                     }
                     ClayButton(
-                        text = "Send Sample Reminder Notification",
+                        text = stringResource(R.string.settings_send_sample_notif),
                         containerColor = Sapphire800,
                         height = 46.dp,
                         onClick = { ReminderScheduler.sendTestNotification(context) },
@@ -490,11 +516,15 @@ fun ProfileSettingsScreen(
         item {
             ClayCard(Modifier.fillMaxWidth(), cornerRadius = 24.dp, shadowElevation = 9.dp) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Appearance & Audio", style = MaterialTheme.typography.titleMedium)
+                    Text(stringResource(R.string.settings_appearance_audio), style = MaterialTheme.typography.titleMedium)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("SYSTEM", "LIGHT", "DARK").forEach { mode ->
+                        listOf(
+                            "SYSTEM" to stringResource(R.string.settings_theme_system),
+                            "LIGHT" to stringResource(R.string.settings_theme_light),
+                            "DARK" to stringResource(R.string.settings_theme_dark)
+                        ).forEach { (mode, label) ->
                             ClayChip(
-                                label = mode,
+                                label = label,
                                 selected = prefs.themeMode == mode,
                                 onClick = { viewModel.setThemePreference(mode, prefs.dynamicColors) }
                             )
@@ -505,13 +535,13 @@ fun ProfileSettingsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Material You Dynamic Colors", style = MaterialTheme.typography.bodyLarge)
+                        Text(stringResource(R.string.settings_dynamic_colors), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                         Switch(
                             checked = prefs.dynamicColors,
                             onCheckedChange = { viewModel.setThemePreference(prefs.themeMode, it) }
                         )
                     }
-                    Text("Default TTS Speed: ${String.format("%.2fx", speedSlider)}", style = MaterialTheme.typography.bodyMedium)
+                    Text(stringResource(R.string.settings_tts_speed, String.format("%.2fx", speedSlider)), style = MaterialTheme.typography.bodyMedium)
                     Slider(
                         value = speedSlider,
                         onValueChange = { speedSlider = it },
@@ -523,7 +553,7 @@ fun ProfileSettingsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Startup & UI Sound Effects", style = MaterialTheme.typography.bodyLarge)
+                        Text(stringResource(R.string.settings_startup_sound), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                         Switch(
                             checked = prefs.startupSoundEnabled,
                             onCheckedChange = { viewModel.setStartupSoundEnabled(it) }
@@ -534,7 +564,7 @@ fun ProfileSettingsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Public Leaderboard Opt-In", style = MaterialTheme.typography.bodyLarge)
+                        Text(stringResource(R.string.settings_leaderboard_opt_in), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                         Switch(
                             checked = profile.leaderboardOptIn,
                             onCheckedChange = { viewModel.updateSettingsProfile(leaderboardOptIn = it) }
@@ -571,16 +601,16 @@ fun ProfileSettingsScreen(
                         Spacer(Modifier.width(14.dp))
                         Column {
                             Text(
-                                if (isPrimaryAdmin) "Admin Dashboard" else "Staff Moderation Dashboard",
+                                if (isPrimaryAdmin) stringResource(R.string.title_admin_dashboard) else stringResource(R.string.settings_staff_card_title),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = Sapphire950
                             )
                             Text(
                                 if (isPrimaryAdmin) {
-                                    "Manage users, staff roles, announcements, lessons, vocabulary, reports & app config."
+                                    stringResource(R.string.settings_admin_card_desc)
                                 } else {
-                                    "Moderate learners, announcements, lessons, vocabulary & user reports."
+                                    stringResource(R.string.settings_staff_card_desc)
                                 },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = Sapphire900
@@ -598,23 +628,23 @@ fun ProfileSettingsScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.ReportProblem, contentDescription = null, tint = Coral500)
                         Spacer(Modifier.width(8.dp))
-                        Text("Report a Problem", style = MaterialTheme.typography.titleMedium)
+                        Text(stringResource(R.string.settings_report_title), style = MaterialTheme.typography.titleMedium)
                     }
                     OutlinedTextField(
                         value = reportCategory,
                         onValueChange = { reportCategory = it },
-                        label = { Text("Category") },
+                        label = { Text(stringResource(R.string.settings_report_category)) },
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
                         value = reportDesc,
                         onValueChange = { reportDesc = it },
-                        label = { Text("Describe the issue") },
+                        label = { Text(stringResource(R.string.settings_report_desc)) },
                         minLines = 2,
                         modifier = Modifier.fillMaxWidth()
                     )
                     ClayButton(
-                        text = "Submit Report",
+                        text = stringResource(R.string.action_submit_report),
                         enabled = reportDesc.isNotBlank(),
                         height = 48.dp,
                         onClick = {
@@ -631,16 +661,16 @@ fun ProfileSettingsScreen(
         item {
             ClayCard(Modifier.fillMaxWidth(), cornerRadius = 24.dp, shadowElevation = 9.dp) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Account & Privacy", style = MaterialTheme.typography.titleMedium)
+                    Text(stringResource(R.string.settings_account_privacy), style = MaterialTheme.typography.titleMedium)
                     ClayButton(
-                        text = "Export My Learning Data",
+                        text = stringResource(R.string.settings_export_data),
                         icon = Icons.Default.Download,
                         containerColor = Sapphire800,
                         onClick = { viewModel.exportMyData { exportedText = it } },
                         modifier = Modifier.fillMaxWidth()
                     )
                     ClayButton(
-                        text = "Sign Out",
+                        text = stringResource(R.string.action_sign_out),
                         icon = Icons.AutoMirrored.Filled.Logout,
                         containerColor = Gold500,
                         contentColor = Sapphire950,
@@ -652,7 +682,7 @@ fun ProfileSettingsScreen(
                             .testTag("sign_out_button")
                     )
                     ClayButton(
-                        text = "Delete My Cloud Data & Account",
+                        text = stringResource(R.string.settings_delete_account),
                         icon = Icons.Default.DeleteForever,
                         containerColor = Rose500,
                         onClick = { showDeleteConfirm = true },
@@ -699,9 +729,9 @@ fun ProfileSettingsScreen(
     if (exportedText != null) {
         ClayDialog(
             onDismissRequest = { exportedText = null },
-            title = "Your SpeakMate AI Data Summary",
+            title = stringResource(R.string.settings_export_dialog_title),
             confirmButton = {
-                TextButton(onClick = { exportedText = null }) { Text("Close") }
+                TextButton(onClick = { exportedText = null }) { Text(stringResource(R.string.action_close)) }
             }
         ) {
             Text(exportedText.orEmpty(), style = MaterialTheme.typography.bodyMedium)
@@ -711,7 +741,7 @@ fun ProfileSettingsScreen(
     if (showDeleteConfirm) {
         ClayDialog(
             onDismissRequest = { showDeleteConfirm = false },
-            title = "Delete Account Data?",
+            title = stringResource(R.string.settings_delete_dialog_title),
             confirmButton = {
                 TextButton(onClick = {
                     showDeleteConfirm = false
@@ -719,15 +749,15 @@ fun ProfileSettingsScreen(
                         signOut(credentialManager = credentialManager, scope = scope)
                     }
                 }) {
-                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                    Text(stringResource(R.string.action_delete), color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showDeleteConfirm = false }) { Text("Cancel") }
+                TextButton(onClick = { showDeleteConfirm = false }) { Text(stringResource(R.string.action_cancel)) }
             }
         ) {
             Text(
-                "This permanently deletes your cloud learning progress, vocabulary deck, fluency reports, and profile from Firestore.",
+                stringResource(R.string.settings_delete_dialog_body),
                 style = MaterialTheme.typography.bodyMedium
             )
         }

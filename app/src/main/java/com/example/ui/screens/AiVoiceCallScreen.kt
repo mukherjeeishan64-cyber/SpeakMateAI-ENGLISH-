@@ -244,7 +244,11 @@ fun AiVoiceCallScreen(
                 now - lastAutoListenMs >= 480L
             ) {
                 lastAutoListenMs = now
-                viewModel.voiceEngine.startListening(continuous = false, fastEndpoint = true)
+                viewModel.voiceEngine.startListening(
+                    continuous = false,
+                    fastEndpoint = true,
+                    languageTag = viewModel.effectiveLearningLanguage().speechLocaleTag
+                )
             }
         }
     }

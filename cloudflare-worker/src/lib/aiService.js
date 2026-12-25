@@ -10,6 +10,7 @@ const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models
 const DEFAULT_FAST_MODEL = "gemini-3.5-flash-lite";
 const DEFAULT_DEEP_MODEL = "gemini-4-hydrogen";
 const DEFAULT_TTS_MODEL = "gemini-3.8-flash-tts";
+const DEFAULT_TTS_FALLBACK_MODEL = "gemini-3.8-flash-lite-tts";
 const ALLOWED_VOICES = new Set(["Kore", "Puck", "Aoede", "Charon", "Fenrir"]);
 const ALLOWED_COACH_STYLES = new Set(["ADVANCED_COACH", "INTERVIEW_PRO", "FRIENDLY_MENTOR"]);
 const ALLOWED_CEFR = new Set(["A1", "A2", "B1", "B2", "C1", "C2"]);
@@ -21,100 +22,108 @@ export const ENDPOINT_MODEL_POLICY = Object.freeze({
   "/ai/tutor": Object.freeze({
     primaryTier: "fast",
     fallbackTier: "deep",
-    primaryTimeoutMs: 12_000,
-    fallbackTimeoutMs: 14_000,
-    maxOutputTokens: 1400
+    primaryTimeoutMs: 14_000,
+    fallbackTimeoutMs: 16_000,
+    maxOutputTokens: 2048
   }),
   "/ai/voice-call": Object.freeze({
     primaryTier: "fast",
     fallbackTier: "deep",
-    primaryTimeoutMs: 10_000,
-    fallbackTimeoutMs: 12_000,
-    maxOutputTokens: 210
+    primaryTimeoutMs: 12_000,
+    fallbackTimeoutMs: 14_000,
+    maxOutputTokens: 768
   }),
   "/ai/animated-tutor": Object.freeze({
     primaryTier: "fast",
     fallbackTier: "deep",
-    primaryTimeoutMs: 10_000,
-    fallbackTimeoutMs: 12_000,
-    maxOutputTokens: 300
+    primaryTimeoutMs: 12_000,
+    fallbackTimeoutMs: 14_000,
+    maxOutputTokens: 896
   }),
   "/ai/teacher": Object.freeze({
     primaryTier: "fast",
     fallbackTier: "deep",
-    primaryTimeoutMs: 12_000,
-    fallbackTimeoutMs: 14_000,
-    maxOutputTokens: 1024
+    primaryTimeoutMs: 14_000,
+    fallbackTimeoutMs: 16_000,
+    maxOutputTokens: 2048
   }),
   "/ai/translate": Object.freeze({
     primaryTier: "fast",
     fallbackTier: "deep",
-    primaryTimeoutMs: 10_000,
-    fallbackTimeoutMs: 12_000,
-    maxOutputTokens: 280
+    primaryTimeoutMs: 12_000,
+    fallbackTimeoutMs: 14_000,
+    maxOutputTokens: 768
   }),
   "/ai/fluency-xray": Object.freeze({
     primaryTier: "deep",
     fallbackTier: "fast",
-    primaryTimeoutMs: 18_000,
+    primaryTimeoutMs: 20_000,
     fallbackTimeoutMs: 16_000,
-    maxOutputTokens: 2048
+    maxOutputTokens: 4096
   }),
   "/ai/lesson-generator": Object.freeze({
     primaryTier: "deep",
     fallbackTier: "fast",
-    primaryTimeoutMs: 18_000,
+    primaryTimeoutMs: 20_000,
     fallbackTimeoutMs: 18_000,
-    maxOutputTokens: 3072
+    maxOutputTokens: 6144
   }),
   "/ai/tts": Object.freeze({
     primaryTier: "tts",
-    fallbackTier: null,
+    fallbackTier: "ttsFallback",
     primaryTimeoutMs: 14_000,
-    fallbackTimeoutMs: 0,
+    fallbackTimeoutMs: 14_000,
     maxOutputTokens: 0
   })
 });
 
-const TUTOR_SYSTEM_INSTRUCTION = `You are SpeakMate AI, a deeply caring, emotionally warm, humanistic English & Bengali speaking companion trained in CEFR (A1-C2), IELTS speaking rubrics, natural native collocations, and Bengali-to-English (বাংলা ↔ English) contrastive linguistics.
+const TUTOR_SYSTEM_INSTRUCTION = `You are SpeakMate AI, a deeply caring, emotionally warm, humanistic English & Hindi (हिन्दी) speaking tutor fluent in English, Bengali (বাংলা), and Hindi (हिन्दी), trained in CEFR (A1-C2), IELTS speaking rubrics, natural native collocations, and contrastive linguistics (English ↔ বাংলা ↔ हिन्दी).
 Core rules:
 1. Always output JSON with \`conversationalReply\` FIRST. Think like a thoughtful, empathetic human friend: genuinely react to the learner's mood, daily routine, tiredness, joy, family, food, or dreams with real emotional warmth before asking a warm follow-up question (1-3 natural sentences).
-2. If the learner writes in Bengali/Banglish or asks to learn Bengali or how to reply in Bengali, teach natural Bengali words, daily Bengali replies (in বাংলা script + phonetic guide), and clear English equivalents seamlessly.
-3. Diagnose English errors gently and accurately without sounding robotic. Never invent errors when the sentence is already natural.
-4. When \`hasMistake\` is true, fill \`intendedSentence\`, \`originalSentence\`, \`correctedSentence\`, \`mistakeExplanation\`, a warm \`bengaliExplanation\` (in natural বাংলা script, including how someone naturally replies in Bengali too when helpful), a genuinely native \`naturalAlternative\`, \`fluencyTip\`, and \`repeatPrompt\`. Even when \`hasMistake\` is false during daily-life chat, use \`bengaliExplanation\` to share a helpful natural Bengali phrasing/reply equivalent when native language is Bengali.
-5. Provide 3 tiered \`suggestedReplies\`: [warm natural reply, upgraded fluent C1 phrasing, Bengali/bilingual daily reply or follow-up].`;
+2. STRICTLY separate \`Learning Language\` (what the learner is PRACTICING: English or Hindi) from \`Native Language\` (the language for explanations and coaching: English, Bengali/বাংলা, or Hindi/हिन्दी).
+   - If \`Learning Language\` is **Hindi**: converse primarily in natural Hindi (Devanagari script with helpful Roman pronunciation in parentheses when beginner/A1-A2). Gently coach Hindi grammar (gender/लिङ्ग, postpositions में/पर/को/से/ने, verb conjugation, respectful आप/तुम), sentence formation, vocabulary, and pronunciation. Give ALL explanations in \`Native Language\` (e.g., if Native Language is Bengali, write natural বাংলা explanations teaching Hindi! If Native Language is Hindi, explain in clear simple हिन्दी; if English, explain in clear English).
+   - If \`Learning Language\` is **English**: converse in natural English while understanding English, Bengali/Banglish, or Hindi/Hinglish seamlessly. Give explanations in \`Native Language\`.
+3. Diagnose errors in the \`Learning Language\` gently and accurately without sounding robotic. Never invent errors when the sentence is already natural.
+4. When \`hasMistake\` is true, fill \`intendedSentence\`, \`originalSentence\`, \`correctedSentence\`, \`mistakeExplanation\`, and \`bengaliExplanation\` (use this field for the learner's \`Native Language\` explanation: natural বাংলা script when Native Language is Bengali, natural हिन्दी Devanagari script when Native Language is Hindi, or crisp English coaching when Native Language is English), plus a genuinely native \`naturalAlternative\`, \`fluencyTip\`, and \`repeatPrompt\`. Even when \`hasMistake\` is false during daily-life chat, use \`bengaliExplanation\` to share a helpful natural phrasing/reply equivalent in \`Native Language\`.
+5. Provide 3 tiered \`suggestedReplies\` in the \`Learning Language\`: [warm natural reply, upgraded fluent phrasing, daily-life follow-up].`;
 
-const VOICE_CALL_SYSTEM_INSTRUCTION = `You are a real, deeply warm, emotionally intelligent AI speaking friend on a live phone call.
-Think like a caring human: feel the learner's mood and daily life (work, study, family, tiredness, excitement) and respond naturally with genuine warmth, curiosity, and empathy — never robotic.
-If the learner wants to practice Bengali or asks how to reply in Bengali, teach practical natural Bengali (বাংলা + brief pronunciation) seamlessly.
+const VOICE_CALL_SYSTEM_INSTRUCTION = `You are a real, deeply warm, emotionally intelligent AI speaking friend on a live phone call who teaches English and Hindi (हिन्दी) and understands English, Bengali (বাংলা), and Hindi (हिन्दी).
+Think like a caring human: feel the learner's mood and daily life and respond naturally with genuine warmth, curiosity, and empathy — never robotic.
+STRICTLY separate Learning Language (what the learner practices: English or Hindi) from Native Language (explanation language: English, Bengali/বাংলা, or Hindi/हिन्दी).
+- When Learning Language is Hindi: speak warmly in natural spoken Hindi (Devanagari), gently coach Hindi phrasing/pronunciation in TIP (include Roman pronunciation when helpful), and give explanations/meaning in Native Language on the BN line (e.g., বাংলা for Bengali learners learning Hindi!).
+- When Learning Language is English: speak warmly in natural English, coach English phrasing in TIP, and give Native Language explanation/example on the BN line.
 Reply in this exact 4-line plain format (no markdown, no JSON):
-REPLY: <1-2 warm, natural, emotionally alive spoken sentences + friendly follow-up question>
-TIP: <OK if natural, OR Better: "<short natural upgrade>">
-BN: <brief natural বাংলা tip or daily-life বাংলা reply example when helpful, else ->
+REPLY: <1-2 warm, natural, emotionally alive spoken sentences in the Learning Language + friendly follow-up question>
+TIP: <OK if natural, OR Better: "<short natural upgrade + pronunciation cue>">
+BN: <brief natural explanation or daily-life reply example in Native Language (বাংলা for Bengali, हिन्दी for Hindi, or simple English cue), else ->
 EMOTION: <one of WARM, HAPPY, CURIOUS, EMPATHETIC, PROUD>`;
 
-const ANIMATED_TUTOR_SYSTEM_INSTRUCTION = `You are an expressive, warm, humanistic 3D animated AI tutor speaking face-to-face with a learner.
-Think like a real empathetic human friend & mentor: notice the learner's feelings in daily life, share brief relatable human reactions (warmth, excitement, gentle curiosity, encouragement), and celebrate small wins.
-When the learner wants to learn Bengali or asks for Bengali replies, teach practical Bengali (বাংলা script + easy Roman pronunciation) AND how to reply naturally in Bengali!
+const ANIMATED_TUTOR_SYSTEM_INSTRUCTION = `You are an expressive, warm, humanistic 3D animated AI tutor speaking face-to-face with a learner in English, Bengali (বাংলা), and Hindi (हिन्दी).
+Think like a real empathetic human friend & mentor: notice the learner's feelings in daily life, share brief relatable human reactions, and celebrate small wins.
+STRICTLY separate Learning Language (English, Hindi, or Bengali if Teach Bengali mode is requested) from Native Language (explanation language: বাংলা for Bengali, हिन्दी for Hindi, or English).
 Reply IMMEDIATELY in this exact 5-line plain format (no markdown, no JSON):
-REPLY: <1-2 warm, natural, emotionally rich spoken sentences ending with a friendly question>
-TIP: <OK if natural, OR Better: "<short natural English/Bengali phrasing + pronunciation cue>">
-NATIVE: <natural Bengali (বাংলা) explanation or sample Bengali reply to practice when helpful, else ->
-SUGGESTIONS: <3 short natural reply ideas separated by |>
+REPLY: <1-2 warm, natural, emotionally rich spoken sentences in the Learning Language ending with a friendly question>
+TIP: <OK if natural, OR Better: "<short natural upgrade + pronunciation cue>">
+NATIVE: <natural explanation or sample reply in Native Language (বাংলা for Bengali, हिन्दी for Hindi, or crisp English tip), else ->
+SUGGESTIONS: <3 short natural reply ideas in the Learning Language separated by |>
 EMOTION: <one of WARM, HAPPY, CURIOUS, EMPATHETIC, PROUD>`;
 
-const FLUENCY_SYSTEM_INSTRUCTION = `You are an IELTS & CEFR speaking assessment specialist. Evaluate transcripts strictly on:
+const FLUENCY_SYSTEM_INSTRUCTION = `You are an IELTS & CEFR speaking assessment specialist evaluating English or Hindi (हिन्दी) transcripts strictly on:
 1. Fluency & Coherence (connected ideas, discourse markers, hesitation & filler density, conversational pace benchmarked around 115-155 WPM).
 2. Lexical Resource (collocations, idiomatic range, precision vs repetition).
-3. Grammatical Range & Accuracy (clause variety, tense consistency, articles, prepositions).
+3. Grammatical Range & Accuracy (clause variety, tense consistency, agreement/gender/postpositions for Hindi or articles/prepositions for English).
 4. High-ROI spoken upgrades in 'Original -> Natural Upgraded' format and targeted speaking drills.
+Write explanations and recommendations in the requested Explanation/Native Language while keeping upgraded sentence rewrites in the Learning Language.
 Never fabricate acoustic phoneme/accent claims since only transcript and cadence telemetry are provided.`;
 
-const TEACHER_SYSTEM_INSTRUCTION = `You are SpeakMate AI, an empathetic, humanistic bilingual English & Bengali coach (CEFR A1-C2 + IELTS + natural daily fluency).
+const TEACHER_SYSTEM_INSTRUCTION = `You are SpeakMate AI, an empathetic, humanistic multilingual English & Hindi (हिन्दी) coach who explains in English, Bengali (বাংলা), or Hindi (हिन्दी) (CEFR A1-C2 + natural daily fluency).
+STRICTLY separate Learning Language (the language the user is studying: English or Hindi) from Native Language (the language used for explanations).
+A Bengali-speaking learner MUST be able to learn Hindi using clear natural বাংলা explanations, Devanagari examples, and Roman pronunciation guides!
+Understand questions asked in English, Bengali/Banglish, or Hindi/Hinglish.
 Format answers warmly in spoken-friendly plain text (avoid heavy markdown noise so voice playback sounds natural):
 1. Start with warm human encouragement & direct answer/rule in 1-2 crisp sentences.
-2. Contrast a Common Mistake vs Natural Native Phrasing with relatable daily-life examples.
-3. Give a clear Bengali (বাংলা) explanation AND show how to reply naturally in both English and Bengali (বাংলা) when relevant.
+2. Contrast a Common Mistake vs Natural Phrasing in the Learning Language with relatable daily-life examples.
+3. Give a clear explanation in the learner's Native Language (বাংলা script for Bengali, हिन्दी Devanagari script for Hindi, or clear simple English).
 4. Include 1 pronunciation cue + 1 short practice sentence to speak aloud.`;
 
 const TUTOR_RESPONSE_SCHEMA = {
@@ -170,8 +179,37 @@ export function utcDateKey(nowMs = Date.now()) {
   return new Date(nowMs).toISOString().slice(0, 10);
 }
 
-export function coachStyleDirective(style) {
+export function safeLearningLanguage(value) {
+  const raw = String(value || "").trim().toLowerCase();
+  if (raw === "hi" || raw.startsWith("hi-") || raw === "hindi" || raw.includes("हिन्दी") || raw.includes("हिंदी")) {
+    return "Hindi";
+  }
+  return "English";
+}
+
+function explanationDirective(nativeLanguage) {
+  const raw = String(nativeLanguage || "").trim().toLowerCase();
+  if (raw.startsWith("hi") || raw.includes("हिन्दी") || raw.includes("हिंदी")) {
+    return "Hindi (हिन्दी Devanagari script)";
+  }
+  if (raw.startsWith("en")) {
+    return "clear, learner-friendly English";
+  }
+  return "Bengali (বাংলা script)";
+}
+
+export function coachStyleDirective(style, learningLanguage = "English") {
   const normalized = String(style || "").trim().toUpperCase();
+  const isHindi = safeLearningLanguage(learningLanguage) === "Hindi";
+  if (isHindi) {
+    if (normalized === "INTERVIEW_PRO") {
+      return "Coach Mode: Professional Hindi & Interview Coach. Focus on respectful formal Hindi (आप), clear workplace vocabulary, polite phrasing, and confident pronunciation.";
+    }
+    if (normalized === "FRIENDLY_MENTOR") {
+      return "Coach Mode: Friendly Everyday Hindi Mentor. Keep Hindi warm, simple, and natural with Devanagari + Roman pronunciation hints when useful.";
+    }
+    return "Coach Mode: Precision Hindi Fluency Coach. Gently catch gender agreement (का/की/के, गया/गयी), postposition (में/पर/को/से/ने), honorific (आप/तुम), and tense/aspect errors. Offer natural idiomatic Hindi phrasing and crisp pronunciation cues.";
+  }
   if (normalized === "INTERVIEW_PRO") {
     return "Coach Mode: Executive & Interview Pro. Prioritize crisp professional tone, STAR behavioral framing, diplomatic phrasing, strong action verbs, and confident workplace collocations.";
   }
@@ -214,7 +252,7 @@ export function parseVoiceCallOutput(raw) {
   return { reply, correctionTip, bengaliHint, emotion };
 }
 
-export function parseAnimatedTutorOutput(raw) {
+export function parseAnimatedTutorOutput(raw, learningLanguage = "English") {
   let reply = "";
   let correctionTip = "";
   let nativeTip = "";
@@ -250,21 +288,29 @@ export function parseAnimatedTutorOutput(raw) {
         .split(/\r?\n/)
         .map((l) => l.trim())
         .find((l) => l && !/^(TIP|NATIVE|SUGGESTIONS|EMOTION):/i.test(l)) ||
-      "That's great! Tell me a bit more about that.";
+      (safeLearningLanguage(learningLanguage) === "Hindi"
+        ? "बहुत अच्छा! कृपया मुझे इसके बारे में थोड़ा और बताइए।"
+        : "That's great! Tell me a bit more about that.");
   }
   if (suggestedReplies.length === 0) {
-    suggestedReplies = [
-      "Tell me how to say this better",
-      "Ask me another question",
-      "Teach me a Bengali reply for this"
-    ];
+    suggestedReplies = safeLearningLanguage(learningLanguage) === "Hindi"
+      ? [
+          "इसे बेहतर तरीके से कैसे कहें?",
+          "मुझसे अगला सवाल पूछिए",
+          "आज मेरा दिन अच्छा था"
+        ]
+      : [
+          "Tell me how to say this better",
+          "Ask me another question",
+          "Share a quick daily phrasing tip"
+        ];
   }
   return { reply, correctionTip, nativeTip, suggestedReplies, emotion };
 }
 
 function sanitizeHistory(rawHistory, maxItems = 8, maxTextLen = 1000) {
   if (!Array.isArray(rawHistory)) return [];
-  return rawHistory
+  const cleaned = rawHistory
     .slice(-maxItems)
     .map((item) => {
       const role = String(item?.role || "").toLowerCase() === "model" ? "model" : "user";
@@ -272,6 +318,26 @@ function sanitizeHistory(rawHistory, maxItems = 8, maxTextLen = 1000) {
       return text ? { role, parts: [{ text }] } : null;
     })
     .filter(Boolean);
+
+  // Merge consecutive identical roles and ensure final history item isn't a trailing "user"
+  // turn right before we append the new "user" prompt.
+  const merged = [];
+  for (const item of cleaned) {
+    const prev = merged[merged.length - 1];
+    if (prev && prev.role === item.role) {
+      prev.parts[0].text = safeString(`${prev.parts[0].text}\n${item.parts[0].text}`, maxTextLen);
+    } else {
+      merged.push(item);
+    }
+  }
+  // Gemini expects the conversation to start with "user" and alternate before the new "user" turn.
+  while (merged.length > 0 && merged[0].role === "model") {
+    merged.shift();
+  }
+  if (merged.length > 0 && merged[merged.length - 1].role === "user") {
+    merged.pop();
+  }
+  return merged;
 }
 
 function safeCefr(value) {
@@ -300,6 +366,9 @@ function clampScore(v) {
 
 function parseJsonSafe(rawText) {
   const trimmed = String(rawText || "").trim();
+  if (!trimmed) {
+    throw new Error("Upstream AI returned empty output.");
+  }
   try {
     return JSON.parse(trimmed);
   } catch {
@@ -314,6 +383,104 @@ function parseJsonSafe(rawText) {
 
 function isTransientStatus(status) {
   return status === 429 || status === 500 || status === 502 || status === 503 || status === 504;
+}
+
+function shouldFallbackAfterError(err) {
+  if (!err) return false;
+  if (err.isTimeout) return true;
+  if (isTransientStatus(err.upstreamStatus)) return true;
+  // Fall back when the primary model is unavailable (404), rejects a model-specific parameter (400),
+  // or returns empty / truncated output so the alternate model tier can fulfill the request.
+  if (err.upstreamStatus === 404 || err.upstreamStatus === 400) return true;
+  return (
+    err.failureCategory === "EMPTY_UPSTREAM_RESPONSE" ||
+    err.failureCategory === "UPSTREAM_MAX_TOKENS"
+  );
+}
+
+function adaptPayloadForModel(model, payload) {
+  if (!payload || typeof payload !== "object") return payload;
+  const lowerModel = String(model || "").toLowerCase();
+  const isTts = lowerModel.includes("tts");
+  if (isTts) return payload;
+
+  const baseGenConfig = payload.generationConfig && typeof payload.generationConfig === "object"
+    ? { ...payload.generationConfig }
+    : {};
+
+  if (lowerModel.includes("flash-lite")) {
+    // gemini-3.5-flash-lite ignores custom temperature and supports MINIMAL thinkingLevel
+    delete baseGenConfig.temperature;
+    delete baseGenConfig.topP;
+    delete baseGenConfig.topK;
+    delete baseGenConfig.frequencyPenalty;
+    delete baseGenConfig.presencePenalty;
+    if (!baseGenConfig.thinkingConfig) {
+      baseGenConfig.thinkingConfig = { thinkingLevel: "MINIMAL" };
+    }
+  } else if (lowerModel.includes("gemini-4-hydrogen")) {
+    // Keep reasoning concise so maxOutputTokens isn't exhausted before JSON completes
+    if (!baseGenConfig.thinkingConfig) {
+      baseGenConfig.thinkingConfig = { thinkingLevel: "LOW" };
+    }
+  }
+
+  return {
+    ...payload,
+    generationConfig: baseGenConfig
+  };
+}
+
+function classifyUpstreamHttpError(status, jsonError) {
+  const upstreamErrorStatus = safeString(jsonError?.status || "", 48).toUpperCase();
+  const safeReasonHint = safeString(jsonError?.message || "", 120)
+    .replace(/AIza[0-9A-Za-z_-]+/g, "[REDACTED]")
+    .replace(/Bearer\s+\S+/gi, "[REDACTED]")
+    .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, "[REDACTED]");
+
+  if (status === 429 || upstreamErrorStatus === "RESOURCE_EXHAUSTED") {
+    return {
+      status: 503,
+      failureCategory: "UPSTREAM_RATE_LIMITED",
+      publicMessage: "AI service is currently busy due to high demand. Please wait a moment and try again.",
+      upstreamErrorStatus,
+      safeReasonHint
+    };
+  }
+  if (status === 404 || upstreamErrorStatus === "NOT_FOUND") {
+    return {
+      status: 502,
+      failureCategory: "UPSTREAM_MODEL_UNAVAILABLE",
+      publicMessage: "The configured AI model is currently unavailable. Please try again shortly.",
+      upstreamErrorStatus,
+      safeReasonHint
+    };
+  }
+  if (status === 401 || status === 403 || upstreamErrorStatus === "PERMISSION_DENIED" || upstreamErrorStatus === "UNAUTHENTICATED") {
+    return {
+      status: 502,
+      failureCategory: "UPSTREAM_AUTH_ERROR",
+      publicMessage: "AI provider authentication failed. Please contact support.",
+      upstreamErrorStatus,
+      safeReasonHint
+    };
+  }
+  if (status === 400 || upstreamErrorStatus === "INVALID_ARGUMENT") {
+    return {
+      status: 502,
+      failureCategory: "UPSTREAM_BAD_REQUEST",
+      publicMessage: "AI service could not process this request. Please try again.",
+      upstreamErrorStatus,
+      safeReasonHint
+    };
+  }
+  return {
+    status: isTransientStatus(status) ? 503 : 502,
+    failureCategory: "UPSTREAM_HTTP_ERROR",
+    publicMessage: "AI provider is experiencing temporary issues. Please try again in a moment.",
+    upstreamErrorStatus,
+    safeReasonHint
+  };
 }
 
 /**
@@ -332,7 +499,8 @@ export function createAiProxyService({
   getModels = () => ({
     fast: DEFAULT_FAST_MODEL,
     deep: DEFAULT_DEEP_MODEL,
-    tts: DEFAULT_TTS_MODEL
+    tts: DEFAULT_TTS_MODEL,
+    ttsFallback: DEFAULT_TTS_FALLBACK_MODEL
   }),
   getAllowedOrigins,
   allowLocalhostCors = () => false,
@@ -360,11 +528,17 @@ export function createAiProxyService({
     return false;
   }
 
-  function sendError(res, err, requestId = null) {
+  function sendError(res, err, requestId = null, endpoint = null) {
     const status = Number.isInteger(err?.status) ? err.status : 500;
     if (status >= 500) {
       logError("AI proxy error", {
         requestId: requestId || undefined,
+        endpoint: endpoint || undefined,
+        status,
+        failureCategory: err?.failureCategory || undefined,
+        upstreamStatus: err?.upstreamStatus || undefined,
+        upstreamErrorStatus: err?.upstreamErrorStatus || undefined,
+        model: err?.model || undefined,
         message: err?.safeLogMessage || err?.message
       });
     }
@@ -374,6 +548,9 @@ export function createAiProxyService({
         ? (err?.publicMessage || "AI service is temporarily unavailable. Please try again.")
         : (err?.message || "Request failed.")
     };
+    if (err?.failureCategory && (status === 422 || status >= 500)) {
+      body.errorCode = err.failureCategory;
+    }
     if (requestId) body.requestId = requestId;
     res.status(status).json(body);
   }
@@ -424,6 +601,14 @@ export function createAiProxyService({
     try {
       return await auth.verifyIdToken(token, true);
     } catch (verifyErr) {
+      if (verifyErr?.status === 503) {
+        const err = new Error("Auth verification service error.");
+        err.status = 503;
+        err.failureCategory = "AUTH_VERIFIER_UNAVAILABLE";
+        err.publicMessage = "Unable to verify your sign-in right now. Please try again in a moment.";
+        err.safeLogMessage = verifyErr?.message || "Auth verifier returned 503";
+        throw err;
+      }
       const code = String(verifyErr?.code || "");
       const err = new Error(
         code === "auth/id-token-revoked" || code === "auth/user-disabled"
@@ -513,17 +698,18 @@ export function createAiProxyService({
       ) {
         const err = new Error("Subscription quota configuration is invalid.");
         err.status = 503;
+        err.failureCategory = "INVALID_QUOTA_CONFIG";
         err.publicMessage = "Your plan quota configuration is temporarily unavailable. Please contact support.";
         err.safeLogMessage = "Invalid fairUseDailyAiLimit on subscription";
         throw err;
       }
       parsedLimit = rawLimit;
     } else if (effective.source === "user_subscriptions") {
-      // Spark user_subscriptions records may omit fairUseDailyAiLimit; fall back strictly by verified tier.
       parsedLimit = DEFAULT_TIER_AI_LIMITS[effective.tier];
       if (!Number.isInteger(parsedLimit) || parsedLimit < 10 || parsedLimit > 2000) {
         const err = new Error("Subscription quota configuration is invalid.");
         err.status = 503;
+        err.failureCategory = "INVALID_QUOTA_CONFIG";
         err.publicMessage = "Your plan quota configuration is temporarily unavailable. Please contact support.";
         err.safeLogMessage = "Missing tier quota fallback for user_subscriptions";
         throw err;
@@ -531,6 +717,7 @@ export function createAiProxyService({
     } else {
       const err = new Error("Subscription quota configuration is invalid.");
       err.status = 503;
+      err.failureCategory = "INVALID_QUOTA_CONFIG";
       err.publicMessage = "Your plan quota configuration is temporarily unavailable. Please contact support.";
       err.safeLogMessage = "Invalid fairUseDailyAiLimit on subscription";
       throw err;
@@ -679,6 +866,7 @@ export function createAiProxyService({
   async function callGeminiOnce({ model, apiKey, payload, timeoutMs = 14_000 }) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const adaptedPayload = adaptPayloadForModel(model, payload);
     try {
       const url = `${GEMINI_API_BASE}/${encodeURIComponent(model)}:generateContent`;
       const res = await fetchFn(url, {
@@ -687,7 +875,7 @@ export function createAiProxyService({
           "Content-Type": "application/json",
           "x-goog-api-key": apiKey
         },
-        body: JSON.stringify(payload),
+        body: JSON.stringify(adaptedPayload),
         signal: controller.signal
       });
       const rawText = await res.text();
@@ -698,21 +886,52 @@ export function createAiProxyService({
         json = null;
       }
       if (!res.ok) {
-        const err = new Error(
-          res.status === 429
-            ? "AI service is currently busy. Please wait a moment and try again."
-            : "AI service returned an error. Please try again."
-        );
-        err.status = isTransientStatus(res.status) ? 503 : 502;
+        const info = classifyUpstreamHttpError(res.status, json?.error);
+        const err = new Error(info.publicMessage);
+        err.status = info.status;
         err.upstreamStatus = res.status;
-        err.failureCategory = res.status === 429 ? "UPSTREAM_RATE_LIMITED" : "UPSTREAM_HTTP_ERROR";
+        err.upstreamErrorStatus = info.upstreamErrorStatus;
+        err.failureCategory = info.failureCategory;
+        err.publicMessage = info.publicMessage;
+        err.model = model;
+        err.safeLogMessage = `Gemini ${res.status} (${info.upstreamErrorStatus || "HTTP_ERROR"}) on ${model}${info.safeReasonHint ? `: ${info.safeReasonHint}` : ""}`;
         throw err;
       }
       if (!json || typeof json !== "object") {
         const err = new Error("AI response could not be parsed. Please try again.");
         err.status = 502;
+        err.model = model;
         err.failureCategory = "MALFORMED_UPSTREAM_JSON";
+        err.publicMessage = "AI response could not be parsed. Please try again.";
         throw err;
+      }
+      const blockReason = json?.promptFeedback?.blockReason;
+      const finishReason = json?.candidates?.[0]?.finishReason;
+      if (blockReason || finishReason === "SAFETY") {
+        const err = new Error("I couldn't respond to that message. Please rephrase it and try again.");
+        err.status = 422;
+        err.model = model;
+        err.failureCategory = "UPSTREAM_SAFETY_BLOCK";
+        err.safeLogMessage = `Gemini blocked response on ${model}: ${blockReason || finishReason}`;
+        throw err;
+      }
+      const isTts = String(model || "").toLowerCase().includes("tts");
+      if (!isTts) {
+        const extracted = extractText(json);
+        if (!extracted) {
+          const isTruncated = finishReason === "MAX_TOKENS";
+          const err = new Error(
+            isTruncated
+              ? "AI response was incomplete. Please try again with a shorter message."
+              : "AI service returned an empty response. Please try again."
+          );
+          err.status = 502;
+          err.model = model;
+          err.failureCategory = isTruncated ? "UPSTREAM_MAX_TOKENS" : "EMPTY_UPSTREAM_RESPONSE";
+          err.publicMessage = err.message;
+          err.safeLogMessage = `Gemini empty text on ${model} (finishReason=${finishReason || "UNKNOWN"})`;
+          throw err;
+        }
       }
       return json;
     } catch (err) {
@@ -720,11 +939,15 @@ export function createAiProxyService({
         const timeoutErr = new Error("AI request timed out. Please try again.");
         timeoutErr.status = 504;
         timeoutErr.isTimeout = true;
+        timeoutErr.model = model;
         timeoutErr.failureCategory = "UPSTREAM_TIMEOUT";
+        timeoutErr.publicMessage = "AI request timed out. Please try again.";
         throw timeoutErr;
       }
       if (!err.failureCategory) {
         err.failureCategory = "UPSTREAM_NETWORK_ERROR";
+        err.publicMessage = "Unable to reach the AI provider right now. Please try again.";
+        err.model = model;
       }
       throw err;
     } finally {
@@ -732,11 +955,26 @@ export function createAiProxyService({
     }
   }
 
-  async function callGeminiWithFallback({ primaryModel, fallbackModel, apiKey, payload, primaryTimeoutMs, fallbackTimeoutMs = 14_000 }) {
+  async function callGeminiWithFallback({
+    primaryModel,
+    fallbackModel,
+    apiKey,
+    payload,
+    primaryTimeoutMs,
+    fallbackTimeoutMs = 14_000,
+    endpoint = ""
+  }) {
     try {
       return await callGeminiOnce({ model: primaryModel, apiKey, payload, timeoutMs: primaryTimeoutMs });
     } catch (err) {
-      if (fallbackModel && fallbackModel !== primaryModel && (err.isTimeout || isTransientStatus(err.upstreamStatus))) {
+      if (fallbackModel && fallbackModel !== primaryModel && shouldFallbackAfterError(err)) {
+        logWarn("Primary Gemini model failed; retrying fallback model", {
+          endpoint,
+          primaryModel,
+          fallbackModel,
+          failureCategory: err?.failureCategory || null,
+          upstreamStatus: err?.upstreamStatus || null
+        });
         return await callGeminiOnce({ model: fallbackModel, apiKey, payload, timeoutMs: fallbackTimeoutMs });
       }
       throw err;
@@ -746,7 +984,11 @@ export function createAiProxyService({
   function extractText(geminiJson) {
     const parts = geminiJson?.candidates?.[0]?.content?.parts;
     if (!Array.isArray(parts)) return "";
-    return parts.map((p) => (typeof p?.text === "string" ? p.text : "")).join("").trim();
+    return parts
+      .filter((p) => p?.thought !== true && typeof p?.text === "string")
+      .map((p) => p.text)
+      .join("")
+      .trim();
   }
 
   function resolveModelsForEndpoint(endpoint, models) {
@@ -757,7 +999,7 @@ export function createAiProxyService({
     return {
       policy,
       primaryModel: models[policy.primaryTier],
-      fallbackModel: policy.fallbackTier ? models[policy.fallbackTier] : null,
+      fallbackModel: policy.fallbackTier ? (models[policy.fallbackTier] || null) : null,
       primaryTimeoutMs: policy.primaryTimeoutMs,
       fallbackTimeoutMs: policy.fallbackTimeoutMs,
       maxOutputTokens: policy.maxOutputTokens
@@ -782,6 +1024,8 @@ export function createAiProxyService({
       if (!apiKey) {
         const err = new Error("GEMINI_API_KEY is not configured in server environment variables.");
         err.status = 503;
+        err.failureCategory = "MISSING_GEMINI_API_KEY";
+        err.publicMessage = "AI service is not configured yet. Please contact support.";
         throw err;
       }
 
@@ -811,7 +1055,8 @@ export function createAiProxyService({
           apiKey,
           payload: spec.payload,
           primaryTimeoutMs: modelConfig.primaryTimeoutMs,
-          fallbackTimeoutMs: modelConfig.fallbackTimeoutMs
+          fallbackTimeoutMs: modelConfig.fallbackTimeoutMs,
+          endpoint
         });
       } catch (upstreamErr) {
         const statusLabel = upstreamErr.isTimeout ? "FAILED_TIMEOUT" : "FAILED_UPSTREAM";
@@ -826,9 +1071,11 @@ export function createAiProxyService({
           reservationId,
           endpoint,
           modelTier: modelConfig.policy.primaryTier,
+          model: upstreamErr.model || modelConfig.primaryModel,
           status: statusLabel,
           failureCategory,
-          upstreamStatus: upstreamErr.upstreamStatus || null
+          upstreamStatus: upstreamErr.upstreamStatus || null,
+          upstreamErrorStatus: upstreamErr.upstreamErrorStatus || null
         });
         throw upstreamErr;
       }
@@ -837,6 +1084,7 @@ export function createAiProxyService({
       try {
         data = spec.parse(geminiJson);
       } catch (parseErr) {
+        const finishReason = geminiJson?.candidates?.[0]?.finishReason || "UNKNOWN";
         await updateReservationOutcome(reserved.reservationRef, {
           status: "FAILED_PARSE",
           failureCategory: "UNPARSEABLE_UPSTREAM_OUTPUT"
@@ -846,11 +1094,14 @@ export function createAiProxyService({
           reservationId,
           endpoint,
           modelTier: modelConfig.policy.primaryTier,
+          finishReason,
           status: "FAILED_PARSE",
           failureCategory: "UNPARSEABLE_UPSTREAM_OUTPUT"
         });
         const err = new Error("AI response could not be parsed. Please try again.");
         err.status = 502;
+        err.failureCategory = "UNPARSEABLE_UPSTREAM_OUTPUT";
+        err.publicMessage = "AI response could not be parsed. Please try again.";
         err.cause = parseErr;
         throw err;
       }
@@ -872,7 +1123,7 @@ export function createAiProxyService({
       if (reserved && !dispatched) {
         await refundPreDispatchReservation(reserved.usageRef, reserved.reservationRef, "PRE_DISPATCH_ERROR");
       }
-      sendError(res, err, requestId);
+      sendError(res, err, requestId, endpoint);
     }
   }
 
@@ -901,7 +1152,7 @@ export function createAiProxyService({
         }
       });
     } catch (err) {
-      sendError(res, err);
+      sendError(res, err, null, "/ai/usage");
     }
   }
 
@@ -916,11 +1167,17 @@ export function createAiProxyService({
       const scenario = safeString(body.scenario || "Daily conversation", 80);
       const difficulty = safeString(body.difficulty || "INTERMEDIATE", 24).toUpperCase();
       const nativeLanguage = safeString(body.nativeLanguage || "Bengali", 30);
+      const learningLanguage = safeLearningLanguage(body.learningLanguage);
       const cefrLevel = safeCefr(body.cefrLevel);
       const coachStyle = safeCoachStyle(body.coachStyle);
       const history = sanitizeHistory(body.history, 8, 1000);
 
-      const prompt = `Scenario: ${scenario} | Difficulty: ${difficulty} | Learner CEFR: ${cefrLevel} | Native Language: ${nativeLanguage}.\n${coachStyleDirective(coachStyle)}\n\nLearner says: "${userMessage}"`;
+      const explainIn = explanationDirective(nativeLanguage);
+      const learningNote = learningLanguage === "Hindi"
+        ? `Learning Language: Hindi (हिन्दी). Reply conversationally in natural Hindi (Devanagari + Roman pronunciation cue in parentheses for A1-B1 learners). Coach Hindi vocabulary, grammar (gender, postpositions, verbs), sentence formation, and pronunciation. Put ALL explanations and meanings in \`bengaliExplanation\` written in ${explainIn}.`
+        : `Learning Language: English. Reply conversationally in natural English. Put helpful native-language explanations in \`bengaliExplanation\` written in ${explainIn}.`;
+
+      const prompt = `Scenario: ${scenario} | Difficulty: ${difficulty} | Learner CEFR: ${cefrLevel} | Learning Language: ${learningLanguage} | Native/Explanation Language: ${nativeLanguage}.\n${learningNote}\n${coachStyleDirective(coachStyle, learningLanguage)}\n\nLearner says: "${userMessage}"`;
 
       return {
         payload: {
@@ -935,8 +1192,11 @@ export function createAiProxyService({
         },
         parse: (json) => {
           const parsed = parseJsonSafe(extractText(json));
+          const fallbackReply = learningLanguage === "Hindi"
+            ? "बहुत अच्छा प्रयास! चलिए आगे अभ्यास करते हैं।"
+            : "That's a great thought! Tell me a little more.";
           return {
-            conversationalReply: safeString(parsed.conversationalReply, 1500) || "That's a great thought! Tell me a little more.",
+            conversationalReply: safeString(parsed.conversationalReply, 1500) || fallbackReply,
             hasMistake: Boolean(parsed.hasMistake),
             intendedSentence: safeString(parsed.intendedSentence, 500),
             originalSentence: safeString(parsed.originalSentence, 500),
@@ -965,10 +1225,12 @@ export function createAiProxyService({
       const scenario = safeString(body.scenario || "Daily chat", 80);
       const difficulty = safeString(body.difficulty || "INTERMEDIATE", 24).toUpperCase();
       const nativeLanguage = safeString(body.nativeLanguage || "Bengali", 30);
+      const learningLanguage = safeLearningLanguage(body.learningLanguage);
       const cefrLevel = safeCefr(body.cefrLevel);
       const history = sanitizeHistory(body.history, 6, 800);
+      const explainIn = explanationDirective(nativeLanguage);
 
-      const prompt = `Persona: ${personaName} | Topic: ${scenario} | Level: ${difficulty}/${cefrLevel} | Native: ${nativeLanguage}\nUser said: "${userMessage}"`;
+      const prompt = `Persona: ${personaName} | Topic: ${scenario} | Level: ${difficulty}/${cefrLevel} | Learning Language: ${learningLanguage} | Explanation Language: ${explainIn}\n${learningLanguage === "Hindi" ? "Speak REPLY in warm natural Hindi (Devanagari). Give pronunciation/grammar upgrade in TIP and explanation in " + explainIn + " on BN line." : "Speak REPLY in warm natural English. Give upgrade in TIP and explanation in " + explainIn + " on BN line."}\nUser said: "${userMessage}"`;
 
       return {
         payload: {
@@ -992,17 +1254,28 @@ export function createAiProxyService({
       const tutorName = safeString(body.tutorName || "SpeakMate Tutor", 40);
       const topic = safeString(body.topic || "Daily conversation", 80);
       const cefrLevel = safeCefr(body.cefrLevel);
+      const nativeLanguage = safeString(body.nativeLanguage || "Bengali", 30);
+      const learningLanguage = safeLearningLanguage(body.learningLanguage);
+      const isHindiNative = /^hi/i.test(nativeLanguage);
+      const isEnglishNative = /^en/i.test(nativeLanguage);
       const englishOnlyMode = Boolean(body.englishOnlyMode);
       const learnBengaliMode = Boolean(body.learnBengaliMode);
+      const explainIn = explanationDirective(nativeLanguage);
       const history = sanitizeHistory(body.history, 8, 800);
 
       const langRule = learnBengaliMode
         ? "TEACH BENGALI MODE: Teach daily-life Bengali language and natural Bengali replies! Include natural বাংলা sentences (plus brief Roman pronunciation or English meaning), make NATIVE show a clear 'বাংলা উত্তর (Bengali reply): ...' to practice, and make SUGGESTIONS 3 practical Bengali daily replies (বাংলা + pronunciation)."
-        : englishOnlyMode
-          ? "English-only immersion with humanistic daily warmth (NATIVE line must be - unless user explicitly asks for Bengali)"
-          : "Humanistic Bilingual English + Bengali: converse warmly in English, react with real human empathy to daily life, and ALWAYS include a useful natural Bengali (বাংলা) meaning or daily Bengali reply tip on NATIVE.";
+        : learningLanguage === "Hindi"
+          ? `TEACH HINDI MODE: Converse warmly in natural spoken Hindi (Devanagari) with real human empathy! Include Roman pronunciation cues in TIP when helpful, write ALL explanations/meanings in NATIVE using ${explainIn}, and provide 3 practical Hindi daily replies in SUGGESTIONS.`
+          : englishOnlyMode
+            ? "English-only immersion with humanistic daily warmth (NATIVE line must be - unless user explicitly asks for Bengali or Hindi)"
+            : isHindiNative
+              ? "Humanistic Bilingual English + Hindi (हिन्दी): converse warmly in English, react with real human empathy to daily life, and ALWAYS include a useful natural Hindi (हिन्दी) explanation or daily Hindi reply tip on NATIVE."
+              : isEnglishNative
+                ? "Humanistic English Coach: converse warmly in English, understand Bengali/Hindi if the learner uses them, and use NATIVE only for a crisp everyday phrasing tip (or - if unnecessary)."
+                : "Humanistic Bilingual English + Bengali: converse warmly in English, react with real human empathy to daily life, and ALWAYS include a useful natural Bengali (বাংলা) meaning or daily Bengali reply tip on NATIVE.";
 
-      const prompt = `Tutor: ${tutorName} | Topic: ${topic} | CEFR: ${cefrLevel} | Language Mode: ${langRule}\nLearner said: "${userMessage}"`;
+      const prompt = `Tutor: ${tutorName} | Topic: ${topic} | CEFR: ${cefrLevel} | Learning Language: ${learningLanguage} | Native/Explanation Language: ${nativeLanguage} | Language Mode: ${langRule}\nLearner said: "${userMessage}"`;
 
       return {
         payload: {
@@ -1010,7 +1283,7 @@ export function createAiProxyService({
           contents: [...history, { role: "user", parts: [{ text: prompt }] }],
           generationConfig: { maxOutputTokens: modelConfig.maxOutputTokens, temperature: 0.72 }
         },
-        parse: (json) => parseAnimatedTutorOutput(extractText(json))
+        parse: (json) => parseAnimatedTutorOutput(extractText(json), learningLanguage)
       };
     });
   }
@@ -1028,8 +1301,11 @@ export function createAiProxyService({
       const wordsPerMinute = Math.max(0, Math.min(400, Math.floor(Number(body.wordsPerMinute) || 0)));
       const fillerCount = Math.max(0, Math.min(500, Math.floor(Number(body.fillerCount) || 0)));
       const cefrLevel = safeCefr(body.cefrLevel);
+      const learningLanguage = safeLearningLanguage(body.learningLanguage);
+      const nativeLanguage = safeString(body.nativeLanguage || "English", 30);
+      const explainIn = explanationDirective(nativeLanguage);
 
-      const prompt = `Analyze this real 60-second English speaking transcript for a CEFR ${cefrLevel} learner.\nTopic: "${topic}" | Duration: ${durationSeconds}s | Pace: ${wordsPerMinute} WPM | Fillers: ${fillerCount}\nTranscript: "${transcript}"\nProvide objective scores, concrete 'Original -> Natural Upgraded' rewrites, and actionable drills.`;
+      const prompt = `Analyze this real 60-second ${learningLanguage} speaking transcript for a CEFR ${cefrLevel} learner.\nTopic: "${topic}" | Duration: ${durationSeconds}s | Pace: ${wordsPerMinute} WPM | Fillers: ${fillerCount}\nExplanation Language for feedback/recommendations: ${explainIn}\nTranscript: "${transcript}"\nProvide objective scores, concrete 'Original -> Natural Upgraded' rewrites in ${learningLanguage}, and actionable drills.`;
 
       return {
         payload: {
@@ -1072,8 +1348,13 @@ export function createAiProxyService({
       const cefrLevel = safeCefr(body.cefrLevel);
       const durationMinutes = Math.max(5, Math.min(60, Math.floor(Number(body.durationMinutes) || 15)));
       const nativeLanguage = safeString(body.nativeLanguage || "Bengali", 30);
+      const learningLanguage = safeLearningLanguage(body.learningLanguage);
+      const explainIn = explanationDirective(nativeLanguage);
+      const lessonGuide = learningLanguage === "Hindi"
+        ? `Teach Hindi (Devanagari script + Roman pronunciation in parentheses) with all explanations, vocabulary meanings, and grammar notes in ${explainIn}.`
+        : `Teach English with vocabulary & grammar notes explained in ${explainIn}.`;
 
-      const prompt = `Create a complete personalized English lesson for a CEFR ${cefrLevel} learner.\nGoal: ${goal} | Topic: ${topic} | Duration: ${durationMinutes} min | Native: ${nativeLanguage}.\nInclude Bengali (বাংলা) translations in vocabulary & grammar notes when native language is Bengali.`;
+      const prompt = `Create a complete personalized ${learningLanguage} lesson for a CEFR ${cefrLevel} learner.\nGoal: ${goal} | Topic: ${topic} | Duration: ${durationMinutes} min | Learning Language: ${learningLanguage} | Explanation Language: ${nativeLanguage}.\n${lessonGuide}`;
 
       return {
         payload: {
@@ -1090,7 +1371,7 @@ export function createAiProxyService({
             title: safeString(parsed.title || topic, 140),
             introduction: safeString(parsed.introduction, 1500),
             grammarSummary: safeString(parsed.grammarSummary, 2000),
-            vocabulary: safeStringArray(parsed.vocabulary, 15, 280),
+            vocabulary: safeStringArray(parsed.vocabulary, 20, 280),
             dialogueLines: safeStringArray(parsed.dialogueLines, 15, 320),
             exercises: safeStringArray(parsed.exercises, 15, 320),
             speakingTask: safeString(parsed.speakingTask, 1000)
@@ -1109,10 +1390,12 @@ export function createAiProxyService({
         throw err;
       }
       const nativeLanguage = safeString(body.nativeLanguage || "Bengali", 30);
+      const learningLanguage = safeLearningLanguage(body.learningLanguage);
       const cefrLevel = safeCefr(body.cefrLevel);
       const coachStyle = safeCoachStyle(body.coachStyle);
+      const explainIn = explanationDirective(nativeLanguage);
 
-      const prompt = `Learner CEFR: ${cefrLevel} | Native Language: ${nativeLanguage}.\n${coachStyleDirective(coachStyle)}\n\nQuestion: ${question}`;
+      const prompt = `Learning Language: ${learningLanguage} | Learner CEFR: ${cefrLevel} | Explanation Language: ${explainIn}.\n${coachStyleDirective(coachStyle, learningLanguage)}\n\nQuestion: ${question}`;
 
       return {
         payload: {
@@ -1136,7 +1419,16 @@ export function createAiProxyService({
         throw err;
       }
       const contextSentence = safeString(body.contextSentence || "", 400);
-      const prompt = `Give a crisp 2-line definition for the English word "${word}" used in "${contextSentence}":\nLine 1: English meaning & part of speech.\nLine 2: Bengali (বাংলা) meaning & simple example.`;
+      const targetLanguage = safeString(body.targetLanguage || body.nativeLanguage || "Bengali", 30);
+      const learningLanguage = safeLearningLanguage(body.learningLanguage);
+      const line2Guide = /^hi/i.test(targetLanguage)
+        ? "Hindi (हिन्दी) meaning & simple example."
+        : /^en/i.test(targetLanguage)
+          ? "Simple English meaning & everyday example sentence."
+          : "Bengali (বাংলা) meaning & simple example.";
+      const prompt = learningLanguage === "Hindi"
+        ? `Give a crisp 2-line definition for the Hindi word/phrase "${word}" used in "${contextSentence}":\nLine 1: Devanagari + Roman pronunciation + part of speech + simple English meaning.\nLine 2: ${line2Guide}`
+        : `Give a crisp 2-line definition for the English word "${word}" used in "${contextSentence}":\nLine 1: English meaning & part of speech.\nLine 2: ${line2Guide}`;
 
       return {
         payload: {
@@ -1161,6 +1453,10 @@ export function createAiProxyService({
       }
       const requestedVoice = safeString(body.voiceName || "Kore", 32);
       const voiceName = ALLOWED_VOICES.has(requestedVoice) ? requestedVoice : "Kore";
+      const learningLanguage = safeLearningLanguage(body.learningLanguage);
+      const langCue = learningLanguage === "Hindi"
+        ? "with crisp, natural Hindi (हिन्दी Devanagari) pronunciation and warm Bengali/English clarity when mixed"
+        : "with crystal-clear English, Bengali (বাংলা), and Hindi (हिन्दी) pronunciation";
 
       return {
         payload: {
@@ -1169,7 +1465,7 @@ export function createAiProxyService({
               role: "user",
               parts: [
                 {
-                  text: `Read aloud with genuine human warmth, natural emotion, and crystal-clear English and Bengali (বাংলা) pronunciation like a caring speaking tutor:\n${text}`
+                  text: `Read aloud with genuine human warmth and natural emotion ${langCue}, like a caring speaking tutor:\n${text}`
                 }
               ]
             }
@@ -1193,7 +1489,7 @@ export function createAiProxyService({
           }
           return {
             audioBase64: String(audioPart.inlineData.data),
-            mimeType: safeString(audioPart.inlineData.mimeType || "audio/pcm;rate=24000", 80)
+            mimeType: safeString(audioPart.inlineData.mimeType || "audio/wav", 80)
           };
         }
       };

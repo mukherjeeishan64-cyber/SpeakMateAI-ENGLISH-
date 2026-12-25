@@ -23,13 +23,14 @@ private const val REQUEST_CODE = 2001
 
 object ReminderScheduler {
     fun ensureChannel(context: Context) {
+        val localized = AppLocaleHelper.applySavedLocaleOnAttach(context)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                context.getString(R.string.reminder_channel_name),
+                localized.getString(R.string.reminder_channel_name),
                 NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
-                description = context.getString(R.string.reminder_channel_desc)
+                description = localized.getString(R.string.reminder_channel_desc)
             }
             val manager = context.getSystemService(NotificationManager::class.java)
             manager.createNotificationChannel(channel)
@@ -77,7 +78,8 @@ object ReminderScheduler {
     }
 
     fun sendTestNotification(context: Context) {
-        ensureChannel(context)
+        val localized = AppLocaleHelper.applySavedLocaleOnAttach(context)
+        ensureChannel(localized)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
@@ -95,8 +97,8 @@ object ReminderScheduler {
         )
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("Time for SpeakMate AI")
-            .setContentText("Keep your English streak alive with a 5-minute speaking session!")
+            .setContentTitle(localized.getString(R.string.reminder_notif_title))
+            .setContentText(localized.getString(R.string.reminder_notif_body))
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setAutoCancel(true)
             .setContentIntent(contentIntent)

@@ -27,7 +27,7 @@
   <!-- Typography -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Bengali:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Bengali:wght@400;600;700&family=Noto+Sans+Devanagari:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet" />
 
   <link rel="stylesheet" href="styles.css" />
 
@@ -51,7 +51,7 @@
   </script>
 </head>
 <body>
-  <a class="skip-link" href="#main">Skip to content</a>
+  <a class="skip-link" href="#main" data-i18n="skipToContent">Skip to content</a>
 
   <div class="ambient-bg" aria-hidden="true">
     <div class="ambient-grid"></div>
@@ -63,19 +63,25 @@
       <a class="brand" href="#home" aria-label="SpeakMate AI Home">
         <img class="brand-logo" id="nav-logo" src="assets/logo-192.png" alt="SpeakMate AI logo" width="38" height="38" />
         <span id="nav-brand-name">SpeakMate AI</span>
-        <span class="brand-badge">Android</span>
+        <span class="brand-badge" data-i18n="brandBadge">Android</span>
       </a>
 
       <nav class="nav-links" aria-label="Primary navigation">
-        <a href="#download">Download</a>
-        <a href="#features">Features</a>
-        <a href="#screenshots">Screenshots</a>
-        <a href="#about">About</a>
-        <a href="#faq">FAQ</a>
-        <a href="#trust">Trust</a>
+        <a href="#download" data-i18n="navDownload">Download</a>
+        <a href="#features" data-i18n="navFeatures">Features</a>
+        <a href="#screenshots" data-i18n="navScreenshots">Screenshots</a>
+        <a href="#about" data-i18n="navAbout">About</a>
+        <a href="#faq" data-i18n="navFaq">FAQ</a>
+        <a href="#trust" data-i18n="navTrust">Trust</a>
       </nav>
 
       <div class="nav-actions">
+        <div class="lang-switcher" role="group" aria-label="Language selector">
+          <button type="button" class="lang-btn active" data-lang-btn="en" aria-pressed="true">EN</button>
+          <button type="button" class="lang-btn" data-lang-btn="bn" aria-pressed="false">বাংলা</button>
+          <button type="button" class="lang-btn" data-lang-btn="hi" aria-pressed="false">हिन्दी</button>
+        </div>
+
         <button class="icon-btn" id="theme-toggle" type="button" aria-label="Toggle dark or light theme" title="Toggle theme">
           <svg id="theme-icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
             <circle cx="12" cy="12" r="4"></circle>
@@ -103,13 +109,21 @@
   </header>
 
   <nav class="mobile-drawer" id="mobile-drawer" aria-label="Mobile navigation">
-    <a href="#download">Download APK</a>
-    <a href="#features">Features</a>
-    <a href="#screenshots">Screenshots</a>
-    <a href="#about">About App</a>
-    <a href="#faq">FAQ</a>
-    <a href="#trust">Privacy & Support</a>
-    <button type="button" id="mobile-admin-btn">Admin Dashboard</button>
+    <div class="mobile-lang-row">
+      <span class="mobile-lang-label" data-i18n="langSwitcherLabel">Language</span>
+      <div class="lang-switcher" role="group" aria-label="Language selector">
+        <button type="button" class="lang-btn active" data-lang-btn="en" aria-pressed="true">EN</button>
+        <button type="button" class="lang-btn" data-lang-btn="bn" aria-pressed="false">বাংলা</button>
+        <button type="button" class="lang-btn" data-lang-btn="hi" aria-pressed="false">हिन्दी</button>
+      </div>
+    </div>
+    <a href="#download" data-i18n="navDownloadApk">Download APK</a>
+    <a href="#features" data-i18n="navFeatures">Features</a>
+    <a href="#screenshots" data-i18n="navScreenshots">Screenshots</a>
+    <a href="#about" data-i18n="navAboutApp">About App</a>
+    <a href="#faq" data-i18n="navFaq">FAQ</a>
+    <a href="#trust" data-i18n="navPrivacySupport">Privacy &amp; Support</a>
+    <button type="button" id="mobile-admin-btn" data-i18n="navAdminDashboard">Admin Dashboard</button>
   </nav>
 
   <main id="main">
@@ -120,12 +134,12 @@
           <div class="hero-app-pill glass">
             <img id="hero-logo" src="assets/logo-192.png" alt="SpeakMate AI icon" width="34" height="34" />
             <span class="live-dot" aria-hidden="true"></span>
-            <span>Official Release <strong id="hero-version-pill">v10.0</strong> • <span id="hero-category-pill">Education</span></span>
+            <span><span data-i18n="heroReleasePill">Official Release</span> <strong id="hero-version-pill">v10.0</strong> • <span id="hero-category-pill">Education</span></span>
           </div>
 
           <h1 class="hero-title">
             <span id="hero-app-name" class="gradient-text">SpeakMate AI</span><br />
-            Your Voice, Elevated.
+            <span data-i18n="heroTitleLine2">Your Voice, Elevated.</span>
           </h1>
           <p class="hero-tagline" id="hero-tagline">Speak English with confidence. Learn with heart &amp; বাংলা clarity.</p>
           <p class="hero-desc" id="hero-description">
@@ -138,32 +152,32 @@
                 <path d="M12 3v12m0 0-4.5-4.5M12 15l4.5-4.5"></path>
                 <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"></path>
               </svg>
-              <span>Download APK</span>
+              <span data-i18n="heroBtnDownload">Download APK</span>
             </button>
 
             <a class="btn btn-secondary btn-lg" href="#features">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="m12 3 2.2 5.4L20 10l-4.5 3.6L17 19l-5-3-5 3 1.5-5.4L4 10l5.8-1.6L12 3z"></path>
               </svg>
-              <span>Explore Features</span>
+              <span data-i18n="heroBtnExplore">Explore Features</span>
             </a>
           </div>
 
           <div class="meta-strip">
             <div class="meta-tile">
-              <span class="meta-label">Version</span>
+              <span class="meta-label" data-i18n="metaVersion">Version</span>
               <span class="meta-value" id="meta-version">v10.0</span>
             </div>
             <div class="meta-tile">
-              <span class="meta-label">APK Size</span>
+              <span class="meta-label" data-i18n="metaSize">APK Size</span>
               <span class="meta-value" id="meta-size">23.5 MB</span>
             </div>
             <div class="meta-tile">
-              <span class="meta-label">Android</span>
+              <span class="meta-label" data-i18n="metaAndroid">Android</span>
               <span class="meta-value" id="meta-android">7.0+ (API 24)</span>
             </div>
             <div class="meta-tile">
-              <span class="meta-label">Released</span>
+              <span class="meta-label" data-i18n="metaReleased">Released</span>
               <span class="meta-value" id="meta-date">Dec 17, 2026</span>
             </div>
           </div>
@@ -175,7 +189,7 @@
 
           <div class="float-badge float-badge-top glass">
             <span>😊</span>
-            <span>Live Emotion AI</span>
+            <span data-i18n="phoneBadgeTop">Live Emotion AI</span>
           </div>
 
           <div class="phone-frame">
@@ -183,8 +197,8 @@
               <div class="phone-notch" aria-hidden="true"></div>
               <div class="phone-stage">
                 <div class="phone-hud">
-                  <span class="hud-pill">Clara • 3D Tutor</span>
-                  <span class="hud-pill hud-pill-live">● Instant</span>
+                  <span class="hud-pill" data-i18n="phoneHudTutor">Clara • 3D Tutor</span>
+                  <span class="hud-pill hud-pill-live" data-i18n="phoneHudLive">● Instant</span>
                 </div>
 
                 <!-- Custom 3D Stylized Clara SVG wearing her signature emerald dress -->
@@ -241,19 +255,19 @@
                 </svg>
 
                 <div class="phone-emotion-bar">
-                  <span class="hud-pill">💛 Warm &amp; Caring</span>
-                  <span class="hud-pill">↻ Switch</span>
+                  <span class="hud-pill" data-i18n="phoneEmotion">💛 Warm &amp; Caring</span>
+                  <span class="hud-pill" data-i18n="phoneSwitch">↻ Switch</span>
                 </div>
               </div>
 
               <div class="phone-sheet">
-                <div class="chat-bubble chat-user">Today I feel a little nervous about speaking English.</div>
-                <div class="chat-bubble chat-ai">😊 I totally understand — that's completely normal! You're doing wonderfully just by showing up today.</div>
+                <div class="chat-bubble chat-user" data-i18n="phoneUserMsg">Today I feel a little nervous about speaking English.</div>
+                <div class="chat-bubble chat-ai" data-i18n="phoneAiMsg">😊 I totally understand — that's completely normal! You're doing wonderfully just by showing up today.</div>
                 <div class="chat-bn-tip">
-                  <span>চিন্তা নেই, আপনি দারুণ করছেন!</span>
-                  <span class="bn-chip-play">🔊 শুনুন</span>
+                  <span data-i18n="phoneTipText">চিন্তা নেই, আপনি দারুণ করছেন!</span>
+                  <span class="bn-chip-play" data-i18n="phoneTipPlay">🔊 শুনুন</span>
                 </div>
-                <div class="phone-mic-pill">🎙️ Mic: English • Tap for বাংলা</div>
+                <div class="phone-mic-pill" data-i18n="phoneMicPill">🎙️ Mic: EN • বাংলা • हिन्दी</div>
                 <div class="phone-dock">
                   <div class="dock-dot" aria-hidden="true">⌨</div>
                   <div class="dock-mic" aria-hidden="true">🎤</div>
@@ -264,8 +278,8 @@
           </div>
 
           <div class="float-badge float-badge-bottom glass">
-            <span>🇧🇩</span>
-            <span>বাংলা Voice Support</span>
+            <span>🌐</span>
+            <span data-i18n="phoneBadgeBottom">বাংলা &amp; हिन्दी Support</span>
           </div>
         </div>
       </div>
@@ -275,9 +289,9 @@
     <section class="section" id="download">
       <div class="container">
         <div class="section-header reveal">
-          <span class="eyebrow">Official Android Package</span>
-          <h2 class="section-title">Download <span class="gradient-text">Latest Release</span></h2>
-          <p class="section-sub">Verified package information, release history, checksum slot, and installation guide — direct from the official administrator.</p>
+          <span class="eyebrow" data-i18n="dlEyebrow">Official Android Package</span>
+          <h2 class="section-title"><span data-i18n="dlTitlePre">Download </span><span class="gradient-text" data-i18n="dlTitleGrad">Latest Release</span></h2>
+          <p class="section-sub" data-i18n="dlSub">Verified package information, release history, checksum slot, and installation guide — direct from the official administrator.</p>
         </div>
 
         <div class="download-grid">
@@ -293,26 +307,31 @@
 
             <div class="specs-grid">
               <div class="spec-item">
-                <span>Latest Version</span>
+                <span data-i18n="dlLatestVersion">Latest Version</span>
                 <strong id="dl-version">v10.0 (Build 10)</strong>
               </div>
               <div class="spec-item">
-                <span>File Size</span>
+                <span data-i18n="dlFileSize">File Size</span>
                 <strong id="dl-size">23.5 MB</strong>
               </div>
               <div class="spec-item">
-                <span>Release Date</span>
+                <span data-i18n="dlReleaseDate">Release Date</span>
                 <strong id="dl-date">December 17, 2026</strong>
               </div>
               <div class="spec-item">
-                <span>Compatibility</span>
+                <span data-i18n="dlCompatibility">Compatibility</span>
                 <strong id="dl-android">Android 7.0 (Nougat, API 24)+</strong>
               </div>
             </div>
 
             <div class="checksum-box">
-              <strong>SHA-256 Integrity Checksum</strong>
+              <strong data-i18n="dlChecksumTitle">SHA-256 Integrity Checksum</strong>
               <code id="dl-checksum">Not published yet — will appear automatically once the administrator uploads the verified APK.</code>
+            </div>
+
+            <div class="plans-note-box">
+              <strong data-i18n="dlPlansNoteTitle">Prepaid UPI Plans (No Auto-Debit)</strong>
+              <span data-i18n="dlPlansNoteBody">Try ₹1 for 1 day (one-time for new accounts), Weekly ₹49, Monthly ₹99, or Yearly ₹799 via FamGateway UPI — server-verified inside the app.</span>
             </div>
 
             <div class="dl-status-banner" id="dl-status-banner" role="status">
@@ -325,7 +344,7 @@
                 <div class="progress-bar" id="dl-progress-bar"></div>
               </div>
               <div class="progress-meta">
-                <span id="dl-progress-label">Preparing download...</span>
+                <span id="dl-progress-label" data-i18n="dlProgressPrep">Preparing download...</span>
                 <span id="dl-progress-pct">0%</span>
               </div>
             </div>
@@ -335,19 +354,19 @@
                 <path d="M12 3v12m0 0-4.5-4.5M12 15l4.5-4.5"></path>
                 <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"></path>
               </svg>
-              <span>Download Latest APK</span>
+              <span data-i18n="dlBtnMain">Download Latest APK</span>
             </button>
           </div>
 
           <!-- What's New & Version History -->
           <div class="download-card glass reveal">
             <div>
-              <h3 style="margin:0 0 12px;font-family:var(--font-display)">What's New in <span id="whats-new-version">v10.0</span></h3>
+              <h3 style="margin:0 0 12px;font-family:var(--font-display)"><span data-i18n="dlWhatsNewTitle">What's New in </span><span id="whats-new-version">v10.0</span></h3>
               <ul class="whats-new-list" id="whats-new-list"></ul>
             </div>
 
             <div style="margin-top:6px">
-              <h3 style="margin:0 0 12px;font-family:var(--font-display)">Version History</h3>
+              <h3 style="margin:0 0 12px;font-family:var(--font-display)" data-i18n="dlHistoryTitle">Version History</h3>
               <div class="history-list" id="version-history-list"></div>
             </div>
           </div>
@@ -357,23 +376,23 @@
         <div class="install-steps reveal">
           <div class="install-step glass">
             <div class="step-num">1</div>
-            <h4>Download the APK</h4>
-            <p>Tap <strong>Download Latest APK</strong> above to save the verified Android installer directly to your phone.</p>
+            <h4 data-i18n="step1Title">Download the APK</h4>
+            <p data-i18n="step1Desc">Tap Download Latest APK above to save the verified Android installer directly to your phone.</p>
           </div>
           <div class="install-step glass">
             <div class="step-num">2</div>
-            <h4>Allow Browser Install</h4>
-            <p>If prompted by Android, enable <em>Allow from this source</em> in your browser settings for this official file.</p>
+            <h4 data-i18n="step2Title">Allow Browser Install</h4>
+            <p data-i18n="step2Desc">If prompted by Android, enable Allow from this source in your browser settings for this official file.</p>
           </div>
           <div class="install-step glass">
             <div class="step-num">3</div>
-            <h4>Install &amp; Open</h4>
-            <p>Open <code>SpeakMateAI.apk</code> from your Downloads notification, tap <strong>Install</strong>, then launch the app.</p>
+            <h4 data-i18n="step3Title">Install &amp; Open</h4>
+            <p data-i18n="step3Desc">Open SpeakMateAI.apk from your Downloads notification, tap Install, then launch the app.</p>
           </div>
           <div class="install-step glass">
             <div class="step-num">4</div>
-            <h4>Sign In &amp; Speak</h4>
-            <p>Sign in securely with Google to sync your progress, take the CEFR placement check, and start speaking.</p>
+            <h4 data-i18n="step4Title">Sign In &amp; Speak</h4>
+            <p data-i18n="step4Desc">Sign in securely with Google to sync your progress, choose EN / বাংলা / हिन्दी, and start speaking.</p>
           </div>
         </div>
       </div>
@@ -383,9 +402,9 @@
     <section class="section" id="features">
       <div class="container">
         <div class="section-header reveal">
-          <span class="eyebrow">Built for Fluency</span>
-          <h2 class="section-title">Everything You Need to <span class="gradient-text">Speak Naturally</span></h2>
-          <p class="section-sub">Combining real-time AI conversation, Bengali voice clarity, structured lessons, and speech diagnostics inside one native Android app.</p>
+          <span class="eyebrow" data-i18n="featuresEyebrow">Built for Fluency</span>
+          <h2 class="section-title"><span data-i18n="featuresTitlePre">Everything You Need to </span><span class="gradient-text" data-i18n="featuresTitleGrad">Speak Naturally</span></h2>
+          <p class="section-sub" data-i18n="featuresSub">Combining real-time AI conversation, Bengali voice clarity, structured lessons, and speech diagnostics inside one native Android app.</p>
         </div>
         <div class="features-grid" id="features-grid"></div>
       </div>
@@ -395,9 +414,9 @@
     <section class="section" id="screenshots">
       <div class="container">
         <div class="section-header reveal">
-          <span class="eyebrow">Inside the App</span>
-          <h2 class="section-title">Explore <span class="gradient-text">SpeakMate AI</span> Screens</h2>
-          <p class="section-sub">Swipe horizontally on mobile or tap any card to open full-screen preview. Administrators can upload live device screenshots anytime.</p>
+          <span class="eyebrow" data-i18n="shotsEyebrow">Inside the App</span>
+          <h2 class="section-title"><span data-i18n="shotsTitlePre">Explore </span><span class="gradient-text" data-i18n="shotsTitleGrad">SpeakMate AI</span><span data-i18n="shotsTitlePost"> Screens</span></h2>
+          <p class="section-sub" data-i18n="shotsSub">Swipe horizontally on mobile or tap any card to open full-screen preview. Administrators can upload live device screenshots anytime.</p>
         </div>
 
         <div class="gallery-track reveal" id="gallery-track" aria-label="App screenshots gallery"></div>
@@ -422,20 +441,20 @@
     <section class="section" id="about">
       <div class="container">
         <div class="section-header reveal">
-          <span class="eyebrow">About the App</span>
-          <h2 class="section-title">Designed for <span class="gradient-text">Real Daily Life</span></h2>
-          <p class="section-sub">Human-centered speaking practice without intimidation, inflated promises, or cluttered distractions.</p>
+          <span class="eyebrow" data-i18n="aboutEyebrow">About the App</span>
+          <h2 class="section-title"><span data-i18n="aboutTitlePre">Designed for </span><span class="gradient-text" data-i18n="aboutTitleGrad">Real Daily Life</span></h2>
+          <p class="section-sub" data-i18n="aboutSub">Human-centered speaking practice without intimidation, inflated promises, or cluttered distractions.</p>
         </div>
 
         <div class="about-grid">
           <div class="about-card glass reveal">
-            <h3>Application Overview</h3>
+            <h3 data-i18n="aboutOverviewTitle">Application Overview</h3>
             <p id="about-overview"></p>
-            <h3 style="margin-top:8px">Mission &amp; Purpose</h3>
+            <h3 style="margin-top:8px" data-i18n="aboutMissionTitle">Mission &amp; Purpose</h3>
             <p id="about-mission"></p>
           </div>
           <div class="about-card glass reveal">
-            <h3>Why Download SpeakMate AI?</h3>
+            <h3 data-i18n="aboutWhyTitle">Why Download SpeakMate AI?</h3>
             <ul class="benefit-list" id="about-benefits"></ul>
           </div>
         </div>
@@ -446,9 +465,9 @@
     <section class="section" id="faq">
       <div class="container">
         <div class="section-header reveal">
-          <span class="eyebrow">Helpful Answers</span>
-          <h2 class="section-title">Frequently Asked <span class="gradient-text">Questions</span></h2>
-          <p class="section-sub">Clear, honest details about downloading, installing, updating, and safely using SpeakMate AI.</p>
+          <span class="eyebrow" data-i18n="faqEyebrow">Helpful Answers</span>
+          <h2 class="section-title"><span data-i18n="faqTitlePre">Frequently Asked </span><span class="gradient-text" data-i18n="faqTitleGrad">Questions</span></h2>
+          <p class="section-sub" data-i18n="faqSub">Clear, honest details about downloading, installing, updating, and safely using SpeakMate AI.</p>
         </div>
         <div class="faq-list reveal" id="faq-list"></div>
       </div>
@@ -458,16 +477,16 @@
     <section class="section" id="trust">
       <div class="container">
         <div class="section-header reveal">
-          <span class="eyebrow">Trust &amp; Transparency</span>
-          <h2 class="section-title">Clear Policies &amp; <span class="gradient-text">Official Support</span></h2>
-          <p class="section-sub">No fake security badges or invented download counters — just straightforward policies and real developer contact info.</p>
+          <span class="eyebrow" data-i18n="trustEyebrow">Trust &amp; Transparency</span>
+          <h2 class="section-title"><span data-i18n="trustTitlePre">Clear Policies &amp; </span><span class="gradient-text" data-i18n="trustTitleGrad">Official Support</span></h2>
+          <p class="section-sub" data-i18n="trustSub">No fake security badges or invented download counters — just straightforward policies and real developer contact info.</p>
         </div>
 
         <div class="trust-tabs" role="tablist" aria-label="Policies and support">
-          <button class="tab-btn active" type="button" role="tab" aria-selected="true" data-policy-tab="privacy">Privacy Policy</button>
-          <button class="tab-btn" type="button" role="tab" aria-selected="false" data-policy-tab="terms">Terms &amp; Conditions</button>
-          <button class="tab-btn" type="button" role="tab" aria-selected="false" data-policy-tab="refund">Refund &amp; Cancellation</button>
-          <button class="tab-btn" type="button" role="tab" aria-selected="false" data-policy-tab="contact">Contact &amp; Support</button>
+          <button class="tab-btn active" type="button" role="tab" aria-selected="true" data-policy-tab="privacy" data-i18n="tabPrivacy">Privacy Policy</button>
+          <button class="tab-btn" type="button" role="tab" aria-selected="false" data-policy-tab="terms" data-i18n="tabTerms">Terms &amp; Conditions</button>
+          <button class="tab-btn" type="button" role="tab" aria-selected="false" data-policy-tab="refund" data-i18n="tabRefund">Refund &amp; Cancellation</button>
+          <button class="tab-btn" type="button" role="tab" aria-selected="false" data-policy-tab="contact" data-i18n="tabContact">Contact &amp; Support</button>
         </div>
 
         <div class="trust-panel glass reveal" id="trust-panel" role="tabpanel"></div>
@@ -484,38 +503,38 @@
             <img class="brand-logo" id="footer-logo" src="assets/logo-192.png" alt="SpeakMate AI logo" width="38" height="38" />
             <span id="footer-brand-name">SpeakMate AI</span>
           </a>
-          <p style="margin:0;color:var(--text-muted);font-size:0.88rem;max-width:320px" id="footer-brand-desc">
-            Official Android application download hub for SpeakMate AI — native speaking fluency with bilingual বাংলা support.
+          <p style="margin:0;color:var(--text-muted);font-size:0.88rem;max-width:320px" id="footer-brand-desc" data-i18n="footerDesc">
+            Official Android application download hub for SpeakMate AI — native speaking fluency with English, বাংলা &amp; हिन्दी support.
           </p>
         </div>
 
         <div>
-          <h4>Quick Navigation</h4>
+          <h4 data-i18n="footerNavTitle">Quick Navigation</h4>
           <ul class="footer-links">
-            <li><a href="#home">Home</a></li>
-            <li><a href="#download">Download APK</a></li>
-            <li><a href="#features">Features</a></li>
-            <li><a href="#screenshots">Screenshots</a></li>
-            <li><a href="#faq">FAQ</a></li>
+            <li><a href="#home" data-i18n="footerHome">Home</a></li>
+            <li><a href="#download" data-i18n="navDownloadApk">Download APK</a></li>
+            <li><a href="#features" data-i18n="navFeatures">Features</a></li>
+            <li><a href="#screenshots" data-i18n="navScreenshots">Screenshots</a></li>
+            <li><a href="#faq" data-i18n="navFaq">FAQ</a></li>
           </ul>
         </div>
 
         <div>
-          <h4>Legal</h4>
+          <h4 data-i18n="footerLegalTitle">Legal</h4>
           <ul class="footer-links">
-            <li><button type="button" data-jump-policy="privacy">Privacy Policy</button></li>
-            <li><button type="button" data-jump-policy="terms">Terms &amp; Conditions</button></li>
-            <li><button type="button" data-jump-policy="refund">Refund &amp; Cancellation</button></li>
-            <li><button type="button" id="footer-admin-btn">Admin Console</button></li>
+            <li><button type="button" data-jump-policy="privacy" data-i18n="tabPrivacy">Privacy Policy</button></li>
+            <li><button type="button" data-jump-policy="terms" data-i18n="tabTerms">Terms &amp; Conditions</button></li>
+            <li><button type="button" data-jump-policy="refund" data-i18n="tabRefund">Refund &amp; Cancellation</button></li>
+            <li><button type="button" id="footer-admin-btn" data-i18n="footerAdmin">Admin Console</button></li>
           </ul>
         </div>
 
         <div>
-          <h4>Official Support</h4>
+          <h4 data-i18n="footerSupportTitle">Official Support</h4>
           <ul class="footer-links">
             <li><a id="footer-support-email" href="mailto:ishanmukherjee60@gmail.com">ishanmukherjee60@gmail.com</a></li>
-            <li style="color:var(--text-soft);font-size:0.82rem">Package: <code id="footer-package">com.aistudio.speakmate.kqzmxp</code></li>
-            <li><button type="button" data-jump-policy="contact">Support Information</button></li>
+            <li style="color:var(--text-soft);font-size:0.82rem"><span data-i18n="footerPackagePrefix">Package: </span><code id="footer-package">com.aistudio.speakmate.kqzmxp</code></li>
+            <li><button type="button" data-jump-policy="contact" data-i18n="footerSupportInfo">Support Information</button></li>
           </ul>
         </div>
       </div>
@@ -531,14 +550,14 @@
   <div class="modal-backdrop" id="lightbox-modal" role="dialog" aria-modal="true" aria-label="Screenshot preview">
     <div class="lightbox-box glass">
       <div class="lightbox-head">
-        <strong id="lightbox-title">Screenshot Preview</strong>
+        <strong id="lightbox-title" data-i18n="lightboxTitleDefault">Screenshot Preview</strong>
         <button class="icon-btn" id="lightbox-close" type="button" aria-label="Close preview">✕</button>
       </div>
       <img id="lightbox-img" src="assets/hero-wave.jpg" alt="App screenshot enlarged preview" />
       <p class="lightbox-caption" id="lightbox-caption"></p>
       <div class="gallery-controls" style="margin-top:0">
-        <button class="btn btn-ghost btn-sm" id="lightbox-prev" type="button">← Previous</button>
-        <button class="btn btn-ghost btn-sm" id="lightbox-next" type="button">Next →</button>
+        <button class="btn btn-ghost btn-sm" id="lightbox-prev" type="button" data-i18n="lightboxPrev">← Previous</button>
+        <button class="btn btn-ghost btn-sm" id="lightbox-next" type="button" data-i18n="lightboxNext">Next →</button>
       </div>
     </div>
   </div>

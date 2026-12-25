@@ -1,10 +1,18 @@
 package com.example
 
 import android.Manifest
+import android.app.LocaleManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.res.stringResource
+import com.example.core.AppLanguage
+import com.example.core.AppLocaleHelper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -89,6 +97,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -166,6 +175,11 @@ class MainActivity : ComponentActivity() {
     private lateinit var billingManager: BillingManager
     private lateinit var adManager: AdManager
     private val verifiedBillingEntitlement = MutableStateFlow<Pair<Boolean, String>?>(null)
+    private val configurationRevision = MutableStateFlow(0)
+
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(AppLocaleHelper.applySavedLocaleOnAttach(newBase))
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -180,9 +194,26 @@ class MainActivity : ComponentActivity() {
         }.apply { startConnection() }
 
         setContent {
-            val context = LocalContext.current
-            val prefsStore = remember(context) { LocalPrefsDataStore(context) }
-            val localPrefs by prefsStore.prefsFlow.collectAsStateWithLifecycle(initialValue = LocalAppPrefs())
+            // Keep LocalContext pointing directly to MainActivity so Activity lookups,
+            // CredentialManager, ActivityResult launchers, BackHandler, and startActivity()
+            // all continue to work reliably.
+            val activityContext = LocalContext.current
+            val prefsStore = remember(activityContext) { LocalPrefsDataStore(activityContext) }
+            val savedInitialLang = remember(activityContext) { AppLocaleHelper.getSavedLanguage(activityContext) }
+            val localPrefs by prefsStore.prefsFlow.collectAsStateWithLifecycle(
+                initialValue = LocalAppPrefs(appLanguage = savedInitialLang.code)
+            )
+            val activeLanguage = remember(localPrefs.appLanguage, savedInitialLang) {
+                if (localPrefs.appLanguage.isNotBlank()) {
+                    AppLanguage.fromCode(localPrefs.appLanguage)
+                } else {
+                    savedInitialLang
+                }
+            }
+            val configRevision by configurationRevision.collectAsStateWithLifecycle()
+            val localizedConfig = remember(activityContext, activeLanguage, configRevision) {
+                AppLocaleHelper.applyLocaleInPlace(activityContext, activeLanguage)
+            }
 
             val darkTheme = when (localPrefs.themeMode) {
                 "DARK" -> true
@@ -190,19 +221,47 @@ class MainActivity : ComponentActivity() {
                 else -> isSystemInDarkTheme()
             }
 
-            SpeakMateTheme(
-                darkTheme = darkTheme,
-                dynamicColor = localPrefs.dynamicColors
+            CompositionLocalProvider(
+                LocalConfiguration provides localizedConfig
             ) {
-                SpeakMateRoot(
-                    prefsStore = prefsStore,
-                    localPrefs = localPrefs,
-                    billingManager = billingManager,
-                    adManager = adManager,
-                    verifiedBillingEntitlement = verifiedBillingEntitlement
-                )
+                SpeakMateTheme(
+                    darkTheme = darkTheme,
+                    dynamicColor = localPrefs.dynamicColors,
+                    languageCode = activeLanguage.code
+                ) {
+                    SpeakMateRoot(
+                        prefsStore = prefsStore,
+                        localPrefs = localPrefs,
+                        activeLanguage = activeLanguage,
+                        billingManager = billingManager,
+                        adManager = adManager,
+                        verifiedBillingEntitlement = verifiedBillingEntitlement
+                    )
+                }
             }
         }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // Update saved preference if user changed app language from Android 13+ system settings,
+        // then trigger Compose resource refresh without destroying/recreating the Activity.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runCatching {
+                val appLocales = getSystemService(LocaleManager::class.java)?.applicationLocales
+                val tag = appLocales?.takeIf { !it.isEmpty }?.get(0)?.language
+                if (!tag.isNullOrBlank()) {
+                    val sysLang = AppLanguage.fromCode(tag)
+                    if (sysLang != AppLocaleHelper.getSavedLanguage(this)) {
+                        val store = LocalPrefsDataStore(this)
+                        lifecycleScope.launch {
+                            store.setAppLanguage(sysLang.code)
+                        }
+                    }
+                }
+            }
+        }
+        configurationRevision.value += 1
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -226,6 +285,7 @@ class MainActivity : ComponentActivity() {
 private fun SpeakMateRoot(
     prefsStore: LocalPrefsDataStore,
     localPrefs: LocalAppPrefs,
+    activeLanguage: AppLanguage,
     billingManager: BillingManager,
     adManager: AdManager,
     verifiedBillingEntitlement: MutableStateFlow<Pair<Boolean, String>?>
@@ -242,8 +302,8 @@ private fun SpeakMateRoot(
                 Manifest.permission.POST_NOTIFICATIONS
             ) == PackageManager.PERMISSION_GRANTED
 
-    var showSplash by remember { mutableStateOf(true) }
-    var autoSignInAttempted by remember { mutableStateOf(false) }
+    var showSplash by rememberSaveable { mutableStateOf(true) }
+    var autoSignInAttempted by rememberSaveable { mutableStateOf(false) }
     var hasNotifPermission by remember { mutableStateOf(checkNotificationPermission()) }
 
     DisposableEffect(lifecycleOwner) {
@@ -290,6 +350,10 @@ private fun SpeakMateRoot(
                 soundEnabled = localPrefs.startupSoundEnabled,
                 initialHour = localPrefs.localReminderHour,
                 initialMinute = localPrefs.localReminderMinute,
+                selectedLanguage = activeLanguage,
+                onSelectLanguage = { lang ->
+                    scope.launch { prefsStore.setAppLanguage(lang.code) }
+                },
                 onPermissionGranted = { hr, min ->
                     hasNotifPermission = checkNotificationPermission()
                     scope.launch {
@@ -307,6 +371,10 @@ private fun SpeakMateRoot(
         authUser == null -> {
             AuthWelcomeScreen(
                 soundEnabled = localPrefs.startupSoundEnabled,
+                selectedLanguage = activeLanguage,
+                onSelectLanguage = { lang ->
+                    scope.launch { prefsStore.setAppLanguage(lang.code) }
+                },
                 onToggleSound = { enabled ->
                     scope.launch { prefsStore.setStartupSoundEnabled(enabled) }
                 },
@@ -347,6 +415,7 @@ private fun SpeakMateRoot(
                     viewModel = vm,
                     billingManager = billingManager,
                     adManager = adManager,
+                    activeLanguage = activeLanguage,
                     hasNotifPermission = hasNotifPermission,
                     fallbackUsername = user.displayName.orEmpty(),
                     fallbackPhoto = user.photoUrl?.toString().orEmpty()
@@ -362,6 +431,7 @@ private fun SpeakMateAuthenticatedApp(
     viewModel: SpeakMateViewModel,
     billingManager: BillingManager,
     adManager: AdManager,
+    activeLanguage: AppLanguage,
     hasNotifPermission: Boolean,
     fallbackUsername: String,
     fallbackPhoto: String
@@ -441,9 +511,9 @@ private fun SpeakMateAuthenticatedApp(
             if (profile?.accountSuspended == true && !isAdmin) {
                 AccessGateScreen(
                     icon = Icons.Default.Block,
-                    title = "Account Banned",
+                    title = stringResource(R.string.gate_banned_title),
                     message = profile.suspensionReason.ifBlank {
-                        "Your account has been banned or suspended by an administrator. Please contact support if you believe this is a mistake."
+                        stringResource(R.string.gate_banned_desc)
                     },
                     onSignOut = {
                         signOut(credentialManager = credentialManager, scope = scope)
@@ -452,9 +522,9 @@ private fun SpeakMateAuthenticatedApp(
             } else if (appCfg?.maintenanceMode == true && !isAdmin) {
                 AccessGateScreen(
                     icon = Icons.Default.Build,
-                    title = "Scheduled Maintenance",
+                    title = stringResource(R.string.gate_maintenance_title),
                     message = appCfg.maintenanceMessage.ifBlank {
-                        "SpeakMate AI is currently undergoing maintenance and updates. Please check back shortly."
+                        stringResource(R.string.gate_maintenance_desc)
                     },
                     onSignOut = {
                         signOut(credentialManager = credentialManager, scope = scope)
@@ -472,6 +542,7 @@ private fun SpeakMateAuthenticatedApp(
                     viewModel = viewModel,
                     billingManager = billingManager,
                     adManager = adManager,
+                    activeLanguage = activeLanguage,
                     snackbarHostState = snackbarHostState,
                     onSignOut = {
                         signOut(credentialManager = credentialManager, scope = scope)
@@ -505,11 +576,11 @@ private fun SpeakMateAuthenticatedApp(
                 val currentDest = backStackEntry?.destination
 
                 val tabs = listOf(
-                    NavTab("Home", Icons.Default.Home, Route.Dashboard, "nav_home"),
-                    NavTab("Tutor", Icons.Default.RecordVoiceOver, Route.Tutor, "nav_tutor"),
-                    NavTab("Course", Icons.AutoMirrored.Filled.MenuBook, Route.Course, "nav_course"),
-                    NavTab("X-Ray", Icons.Default.GraphicEq, Route.FluencyXRay, "nav_xray"),
-                    NavTab("Profile", Icons.Default.Person, Route.ProfileSettings, "nav_profile")
+                    NavTab(stringResource(R.string.nav_home), Icons.Default.Home, Route.Dashboard, "nav_home"),
+                    NavTab(stringResource(R.string.nav_tutor), Icons.Default.RecordVoiceOver, Route.Tutor, "nav_tutor"),
+                    NavTab(stringResource(R.string.nav_course), Icons.AutoMirrored.Filled.MenuBook, Route.Course, "nav_course"),
+                    NavTab(stringResource(R.string.nav_xray), Icons.Default.GraphicEq, Route.FluencyXRay, "nav_xray"),
+                    NavTab(stringResource(R.string.nav_profile), Icons.Default.Person, Route.ProfileSettings, "nav_profile")
                 )
 
                 val isFullScreenCall = currentDest?.hasRoute<Route.AiVoiceCall>() == true ||
@@ -523,24 +594,24 @@ private fun SpeakMateAuthenticatedApp(
                     currentDest?.hasRoute<Route.ProfileSettings>() == true
 
                 val screenTitle = when {
-                    currentDest?.hasRoute<Route.Dashboard>() == true -> "SpeakMate AI"
-                    currentDest?.hasRoute<Route.Tutor>() == true -> "AI Speaking Tutor"
-                    currentDest?.hasRoute<Route.AiVoiceCall>() == true -> "Live AI Voice Call"
-                    currentDest?.hasRoute<Route.AnimatedTutor>() == true -> "Animated AI Tutor"
-                    currentDest?.hasRoute<Route.Course>() == true -> "English Course"
-                    currentDest?.hasRoute<Route.LessonDetail>() == true -> "Lesson Study"
-                    currentDest?.hasRoute<Route.FluencyXRay>() == true -> "60s Fluency X-Ray"
-                    currentDest?.hasRoute<Route.GrammarMaster>() == true -> "Grammar Master"
-                    currentDest?.hasRoute<Route.VocabularyBuilder>() == true -> "Vocabulary Builder"
-                    currentDest?.hasRoute<Route.ReadingLab>() == true -> "Reading Lab"
-                    currentDest?.hasRoute<Route.AiLessonGenerator>() == true -> "AI Lesson Generator"
-                    currentDest?.hasRoute<Route.AiTeacher>() == true -> "AI English Teacher"
-                    currentDest?.hasRoute<Route.Assessments>() == true -> "Assessments"
-                    currentDest?.hasRoute<Route.ProgressGamification>() == true -> "Progress & Ranks"
-                    currentDest?.hasRoute<Route.SubscriptionPlans>() == true -> "Plans & Billing"
-                    currentDest?.hasRoute<Route.ProfileSettings>() == true -> "Profile & Settings"
-                    currentDest?.hasRoute<Route.AdminDashboard>() == true -> if (isPrimaryAdmin) "Admin Dashboard" else "Staff Console"
-                    else -> "SpeakMate AI"
+                    currentDest?.hasRoute<Route.Dashboard>() == true -> stringResource(R.string.app_name)
+                    currentDest?.hasRoute<Route.Tutor>() == true -> stringResource(R.string.title_tutor)
+                    currentDest?.hasRoute<Route.AiVoiceCall>() == true -> stringResource(R.string.title_voice_call)
+                    currentDest?.hasRoute<Route.AnimatedTutor>() == true -> stringResource(R.string.title_animated_tutor)
+                    currentDest?.hasRoute<Route.Course>() == true -> stringResource(R.string.title_course)
+                    currentDest?.hasRoute<Route.LessonDetail>() == true -> stringResource(R.string.title_lesson_study)
+                    currentDest?.hasRoute<Route.FluencyXRay>() == true -> stringResource(R.string.title_fluency_xray)
+                    currentDest?.hasRoute<Route.GrammarMaster>() == true -> stringResource(R.string.title_grammar)
+                    currentDest?.hasRoute<Route.VocabularyBuilder>() == true -> stringResource(R.string.title_vocabulary)
+                    currentDest?.hasRoute<Route.ReadingLab>() == true -> stringResource(R.string.title_reading_lab)
+                    currentDest?.hasRoute<Route.AiLessonGenerator>() == true -> stringResource(R.string.title_lesson_gen)
+                    currentDest?.hasRoute<Route.AiTeacher>() == true -> stringResource(R.string.title_ai_teacher)
+                    currentDest?.hasRoute<Route.Assessments>() == true -> stringResource(R.string.title_assessments)
+                    currentDest?.hasRoute<Route.ProgressGamification>() == true -> stringResource(R.string.title_progress)
+                    currentDest?.hasRoute<Route.SubscriptionPlans>() == true -> stringResource(R.string.title_plans_billing)
+                    currentDest?.hasRoute<Route.ProfileSettings>() == true -> stringResource(R.string.title_profile_settings)
+                    currentDest?.hasRoute<Route.AdminDashboard>() == true -> if (isPrimaryAdmin) stringResource(R.string.title_admin_dashboard) else stringResource(R.string.title_staff_console)
+                    else -> stringResource(R.string.app_name)
                 }
 
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -573,24 +644,24 @@ private fun SpeakMateAuthenticatedApp(
                                                 onClick = { navController.navigateUp() },
                                                 modifier = Modifier
                                                     .padding(start = 6.dp)
-                                                    .size(44.dp)
+                                                    .size(48.dp)
                                                     .claySurface(
                                                         containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                                        cornerRadius = 22.dp,
+                                                        cornerRadius = 24.dp,
                                                         shadowElevation = 5.dp
                                                     )
                                                     .testTag("topbar_back_button")
                                             ) {
                                                 Icon(
                                                     Icons.AutoMirrored.Filled.ArrowBack,
-                                                    contentDescription = "Navigate back"
+                                                    contentDescription = stringResource(R.string.action_back)
                                                 )
                                             }
                                         },
                                         actions = {
                                             if (isAdmin && currentDest?.hasRoute<Route.AdminDashboard>() != true) {
                                                 ClayPillBadge(
-                                                    text = if (isPrimaryAdmin) "Admin" else "Staff",
+                                                    text = if (isPrimaryAdmin) stringResource(R.string.badge_admin) else stringResource(R.string.badge_staff),
                                                     accentColor = Teal400,
                                                     icon = Icons.Default.AdminPanelSettings,
                                                     containerColor = MaterialTheme.colorScheme.secondary,
@@ -721,7 +792,7 @@ private fun SpeakMateAuthenticatedApp(
                                                 )
                                                 Spacer(Modifier.width(8.dp))
                                                 Text(
-                                                    if (isPrimaryAdmin) "Maintenance Mode ACTIVE (Admin preview)" else "Maintenance Mode ACTIVE (Staff preview)",
+                                                    if (isPrimaryAdmin) stringResource(R.string.maintenance_admin_preview) else stringResource(R.string.maintenance_staff_preview),
                                                     style = MaterialTheme.typography.labelMedium,
                                                     color = Coral500,
                                                     fontWeight = FontWeight.Bold
@@ -730,7 +801,7 @@ private fun SpeakMateAuthenticatedApp(
                                             TextButton(
                                                 onClick = { navController.navigate(Route.AdminDashboard) }
                                             ) {
-                                                Text("Controls")
+                                                Text(stringResource(R.string.action_controls))
                                             }
                                         }
                                     }
@@ -755,7 +826,13 @@ private fun SpeakMateAuthenticatedApp(
                                                 isOnline = isOnline,
                                                 isAdmin = isAdmin,
                                                 isPrimaryAdmin = isPrimaryAdmin,
-                                                onNavigate = { route -> navController.navigate(route) }
+                                                learningLanguage = com.example.core.LearningLanguage.fromCode(localPrefs.learningLanguage),
+                                                onSelectLearningLanguage = { lang -> viewModel.setLearningLanguage(lang) },
+                                                onNavigate = { route ->
+                                                    navController.navigate(route) {
+                                                        launchSingleTop = true
+                                                    }
+                                                }
                                             )
                                         }
                                     }
@@ -943,8 +1020,17 @@ private fun SpeakMateAuthenticatedApp(
                                     composable<Route.ProfileSettings> {
                                         ProfileSettingsScreen(
                                             viewModel = viewModel,
-                                            onOpenSubscription = { navController.navigate(Route.SubscriptionPlans) },
-                                            onOpenAdmin = { navController.navigate(Route.AdminDashboard) }
+                                            selectedLanguage = activeLanguage,
+                                            onOpenSubscription = {
+                                                navController.navigate(Route.SubscriptionPlans) {
+                                                    launchSingleTop = true
+                                                }
+                                            },
+                                            onOpenAdmin = {
+                                                navController.navigate(Route.AdminDashboard) {
+                                                    launchSingleTop = true
+                                                }
+                                            }
                                         )
                                     }
                                     composable<Route.AdminDashboard> {
@@ -965,6 +1051,7 @@ private fun SpeakMatePaywallShell(
     viewModel: SpeakMateViewModel,
     billingManager: BillingManager,
     adManager: AdManager,
+    activeLanguage: AppLanguage,
     snackbarHostState: SnackbarHostState,
     onSignOut: () -> Unit
 ) {
@@ -1015,15 +1102,15 @@ private fun SpeakMatePaywallShell(
                             NavigationBarItem(
                                 selected = selectedTab == 0,
                                 onClick = { selectedTab = 0 },
-                                icon = { Icon(Icons.Default.WorkspacePremium, contentDescription = "Plans & Billing") },
-                                label = { Text(if (showPlans) "Plans" else "Paywall") },
+                                icon = { Icon(Icons.Default.WorkspacePremium, contentDescription = stringResource(R.string.title_plans_billing)) },
+                                label = { Text(if (showPlans) stringResource(R.string.nav_plans) else stringResource(R.string.nav_paywall)) },
                                 modifier = Modifier.testTag("paywall_nav_plans")
                             )
                             NavigationBarItem(
                                 selected = selectedTab == 1,
                                 onClick = { selectedTab = 1 },
-                                icon = { Icon(Icons.Default.Person, contentDescription = "Profile & Support") },
-                                label = { Text("Profile & Support") },
+                                icon = { Icon(Icons.Default.Person, contentDescription = stringResource(R.string.nav_profile_support)) },
+                                label = { Text(stringResource(R.string.nav_profile_support)) },
                                 modifier = Modifier.testTag("paywall_nav_profile")
                             )
                         }
@@ -1050,15 +1137,15 @@ private fun SpeakMatePaywallShell(
                             NavigationRailItem(
                                 selected = selectedTab == 0,
                                 onClick = { selectedTab = 0 },
-                                icon = { Icon(Icons.Default.WorkspacePremium, contentDescription = "Plans & Billing") },
-                                label = { Text(if (showPlans) "Plans" else "Paywall") },
+                                icon = { Icon(Icons.Default.WorkspacePremium, contentDescription = stringResource(R.string.title_plans_billing)) },
+                                label = { Text(if (showPlans) stringResource(R.string.nav_plans) else stringResource(R.string.nav_paywall)) },
                                 modifier = Modifier.testTag("paywall_nav_plans")
                             )
                             NavigationRailItem(
                                 selected = selectedTab == 1,
                                 onClick = { selectedTab = 1 },
-                                icon = { Icon(Icons.Default.Person, contentDescription = "Profile & Support") },
-                                label = { Text("Profile") },
+                                icon = { Icon(Icons.Default.Person, contentDescription = stringResource(R.string.nav_profile_support)) },
+                                label = { Text(stringResource(R.string.nav_profile)) },
                                 modifier = Modifier.testTag("paywall_nav_profile")
                             )
                         }
@@ -1088,6 +1175,7 @@ private fun SpeakMatePaywallShell(
                     } else {
                         ProfileSettingsScreen(
                             viewModel = viewModel,
+                            selectedLanguage = activeLanguage,
                             onOpenSubscription = {
                                 showPlans = true
                                 selectedTab = 0
@@ -1134,18 +1222,18 @@ private fun PaywallIntroScreen(
             ) {
                 ClayIconOrb(
                     icon = Icons.Default.Lock,
-                    contentDescription = "Premium access required",
+                    contentDescription = stringResource(R.string.paywall_unlock_title),
                     accentColor = Sapphire800,
                     size = 64.dp
                 )
                 Text(
-                    "Unlock SpeakMate AI",
+                    stringResource(R.string.paywall_unlock_title),
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.ExtraBold,
                     textAlign = TextAlign.Center
                 )
                 Text(
-                    "An active One-Day Trial or Monthly Premium subscription is required to access all learning content, including static lessons, AI Tutor, speaking practice, and fluency analysis.",
+                    stringResource(R.string.paywall_unlock_desc),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
@@ -1156,10 +1244,10 @@ private fun PaywallIntroScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     listOf(
-                        "120+ structured A1–C2 English lessons",
-                        "Real-time AI Speaking Tutor & Bengali Coach",
-                        "Live Voice Call & 60s Fluency X-Ray",
-                        "Grammar Master, Vocabulary & Reading Lab"
+                        stringResource(R.string.paywall_feature_1),
+                        stringResource(R.string.paywall_feature_2),
+                        stringResource(R.string.paywall_feature_3),
+                        stringResource(R.string.paywall_feature_4)
                     ).forEach { feature ->
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -1184,7 +1272,7 @@ private fun PaywallIntroScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            "Plans Temporarily Unavailable. Purchasing is safely disabled until a plan is published.",
+                            stringResource(R.string.paywall_plans_unavailable),
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.padding(12.dp),
@@ -1194,9 +1282,9 @@ private fun PaywallIntroScreen(
                 } else {
                     Text(
                         if (trialUsed) {
-                            "Monthly Premium starts at ₹99 / 30 days • No auto-debit."
+                            stringResource(R.string.paywall_promo_returning)
                         } else {
-                            "New accounts can try ₹1 for 1 day (one-time) or start Monthly Premium at ₹99 / 30 days."
+                            stringResource(R.string.paywall_promo_new)
                         },
                         style = MaterialTheme.typography.labelMedium,
                         color = Sapphire800,
@@ -1206,7 +1294,7 @@ private fun PaywallIntroScreen(
                 }
 
                 ClayButton(
-                    text = "View Plans",
+                    text = stringResource(R.string.action_view_plans),
                     containerColor = Sapphire800,
                     contentColor = Color.White,
                     onClick = onViewPlans,
@@ -1221,7 +1309,7 @@ private fun PaywallIntroScreen(
                         .fillMaxWidth()
                         .testTag("paywall_intro_sign_out_button")
                 ) {
-                    Text("Sign Out")
+                    Text(stringResource(R.string.action_sign_out))
                 }
             }
         }
@@ -1277,7 +1365,7 @@ private fun AccessGateScreen(
                     )
                     Spacer(Modifier.height(4.dp))
                     ClayButton(
-                        text = "Sign Out",
+                        text = stringResource(R.string.action_sign_out),
                         icon = Icons.AutoMirrored.Filled.ExitToApp,
                         containerColor = Sapphire800,
                         onClick = onSignOut,
@@ -1319,19 +1407,19 @@ private fun AdminPausedModuleView(
                     size = 58.dp
                 )
                 Text(
-                    text = "$moduleName Paused",
+                    text = stringResource(R.string.module_paused_title, moduleName),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     textAlign = TextAlign.Center
                 )
                 Text(
-                    text = "This module is temporarily paused by the SpeakMate AI administrator. All other courses and tools remain open.",
+                    text = stringResource(R.string.module_paused_desc),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
                 )
                 ClayButton(
-                    text = "Back to Dashboard",
+                    text = stringResource(R.string.action_back_dashboard),
                     onClick = onBack,
                     modifier = Modifier.fillMaxWidth()
                 )

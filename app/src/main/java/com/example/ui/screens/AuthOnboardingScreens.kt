@@ -103,12 +103,15 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.auth.GoogleSignInButton
+import com.example.core.AppLanguage
+import com.example.core.CompactLanguageSwitcherRow
 import com.example.core.ReminderScheduler
 import com.example.data.curriculum.AssessmentsCatalog
 import com.example.ui.theme.ClayButton
@@ -442,7 +445,7 @@ fun AnimatedSplashScreen(
             )
             Spacer(Modifier.height(10.dp))
             Text(
-                text = "Tap anywhere to continue",
+                text = stringResource(R.string.splash_tap_continue),
                 style = MaterialTheme.typography.labelMedium,
                 color = Color.White.copy(alpha = 0.65f)
             )
@@ -453,6 +456,8 @@ fun AnimatedSplashScreen(
 @Composable
 fun AuthWelcomeScreen(
     soundEnabled: Boolean = true,
+    selectedLanguage: AppLanguage = AppLanguage.ENGLISH,
+    onSelectLanguage: (AppLanguage) -> Unit = {},
     onToggleSound: (Boolean) -> Unit = {},
     onAuthSuccess: () -> Unit,
     modifier: Modifier = Modifier
@@ -474,23 +479,23 @@ fun AuthWelcomeScreen(
 
     val slides = listOf(
         Triple(
-            "Advanced AI English Coach",
-            "Trained for IELTS, Executive & Daily fluency with deep grammar diagnostics, idioms, and Bengali (বাংলা) explanations.",
+            stringResource(R.string.welcome_slide_1_title),
+            stringResource(R.string.welcome_slide_1_desc),
             Icons.Default.Psychology
         ),
         Triple(
-            "Ultra-Fast Real-Time Voice Replies",
-            "Instant streaming tutor replies paired with natural Gemini AI neural speech and hands-free mic practice.",
+            stringResource(R.string.welcome_slide_2_title),
+            stringResource(R.string.welcome_slide_2_desc),
             Icons.Default.RecordVoiceOver
         ),
         Triple(
-            "60-Second Fluency X-Ray",
-            "Speak freely for 60 seconds and get band-calibrated feedback on WPM pace, filler density, vocabulary, and grammar.",
+            stringResource(R.string.welcome_slide_3_title),
+            stringResource(R.string.welcome_slide_3_desc),
             Icons.Default.GraphicEq
         ),
         Triple(
-            "120+ Lessons from A1 to C2",
-            "Structured curriculum, Grammar Master, Vocabulary flashcards, Reading Lab, and personalized AI lessons.",
+            stringResource(R.string.welcome_slide_4_title),
+            stringResource(R.string.welcome_slide_4_desc),
             Icons.AutoMirrored.Filled.MenuBook
         )
     )
@@ -532,7 +537,7 @@ fun AuthWelcomeScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     ClayPillBadge(
-                        text = "SpeakMate AI Pro",
+                        text = stringResource(R.string.welcome_badge),
                         accentColor = Teal500,
                         icon = Icons.Default.Bolt,
                         containerColor = MaterialTheme.colorScheme.surface
@@ -559,13 +564,19 @@ fun AuthWelcomeScreen(
                     ) {
                         Icon(
                             imageVector = if (soundEnabled) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
-                            contentDescription = if (soundEnabled) "Replay / Mute welcome sound" else "Unmute sound",
+                            contentDescription = if (soundEnabled) stringResource(R.string.welcome_sound_mute_desc) else stringResource(R.string.welcome_sound_unmute_desc),
                             tint = if (soundEnabled) Teal500 else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
 
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(10.dp))
+                CompactLanguageSwitcherRow(
+                    selectedLanguage = selectedLanguage,
+                    onSelectLanguage = onSelectLanguage
+                )
+
+                Spacer(Modifier.height(12.dp))
 
                 ClayCard(
                     cornerRadius = 30.dp,
@@ -575,10 +586,10 @@ fun AuthWelcomeScreen(
                     Box {
                         Image(
                             painter = painterResource(id = R.drawable.img_onboarding_welcome),
-                            contentDescription = "SpeakMate AI Onboarding",
+                            contentDescription = stringResource(R.string.app_name),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(210.dp),
+                                .height(200.dp),
                             contentScale = ContentScale.Crop
                         )
                         Box(
@@ -593,7 +604,7 @@ fun AuthWelcomeScreen(
                                 .padding(horizontal = 16.dp, vertical = 12.dp)
                         ) {
                             Text(
-                                text = "Trained AI Speaking Tutor • Voice + বাংলা Coach",
+                                text = stringResource(R.string.welcome_banner_caption),
                                 style = MaterialTheme.typography.labelLarge,
                                 color = Teal400
                             )
@@ -667,7 +678,7 @@ fun AuthWelcomeScreen(
                         },
                         modifier = Modifier.testTag("onboarding_next_slide_button")
                     ) {
-                        Text("Next Feature (${slideIndex + 1}/${slides.size})")
+                        Text(stringResource(R.string.welcome_next_feature, slideIndex + 1, slides.size))
                     }
                 }
             }
@@ -712,7 +723,7 @@ fun AuthWelcomeScreen(
 
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        text = "Securely synced with Firebase Auth & Cloud Firestore.",
+                        text = stringResource(R.string.welcome_firebase_sync),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
@@ -729,6 +740,8 @@ fun NotificationPermissionGateScreen(
     soundEnabled: Boolean = true,
     initialHour: Int = 20,
     initialMinute: Int = 0,
+    selectedLanguage: AppLanguage = AppLanguage.ENGLISH,
+    onSelectLanguage: (AppLanguage) -> Unit = {},
     onPermissionGranted: (hour: Int, minute: Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -740,11 +753,11 @@ fun NotificationPermissionGateScreen(
     var deniedFeedback by remember { mutableStateOf(false) }
 
     val timeSlots = listOf(
-        Triple(8, 0, "8:00 AM • Morning"),
-        Triple(13, 0, "1:00 PM • Midday"),
-        Triple(19, 0, "7:00 PM • Evening"),
-        Triple(20, 0, "8:00 PM • Daily Habit"),
-        Triple(21, 30, "9:30 PM • Night")
+        Triple(8, 0, stringResource(R.string.time_slot_8am)),
+        Triple(13, 0, stringResource(R.string.time_slot_1pm)),
+        Triple(19, 0, stringResource(R.string.time_slot_7pm)),
+        Triple(20, 0, stringResource(R.string.time_slot_8pm)),
+        Triple(21, 30, stringResource(R.string.time_slot_930pm))
     )
 
     fun isGrantedNow(): Boolean {
@@ -821,17 +834,22 @@ fun NotificationPermissionGateScreen(
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Spacer(Modifier.height(10.dp))
+                CompactLanguageSwitcherRow(
+                    selectedLanguage = selectedLanguage,
+                    onSelectLanguage = onSelectLanguage
+                )
+                Spacer(Modifier.height(12.dp))
                 ClayPillBadge(
-                    text = "STEP 1 • DAILY SPEAKING HABIT",
+                    text = stringResource(R.string.notif_gate_step),
                     accentColor = Teal500,
                     icon = Icons.Default.NotificationsActive
                 )
 
-                Spacer(Modifier.height(24.dp))
+                Spacer(Modifier.height(22.dp))
 
                 ClayIconOrb(
                     icon = Icons.Default.NotificationsActive,
-                    contentDescription = "Daily practice reminder notification",
+                    contentDescription = stringResource(R.string.notif_gate_title),
                     accentColor = Teal500,
                     size = 104.dp,
                     modifier = Modifier.scale(bellScale)
@@ -839,7 +857,7 @@ fun NotificationPermissionGateScreen(
 
                 Spacer(Modifier.height(22.dp))
                 Text(
-                    text = "Allow Daily Reminder Notifications",
+                    text = stringResource(R.string.notif_gate_title),
                     style = MaterialTheme.typography.headlineLarge,
                     fontWeight = FontWeight.ExtraBold,
                     color = MaterialTheme.colorScheme.onBackground,
@@ -847,7 +865,7 @@ fun NotificationPermissionGateScreen(
                 )
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    text = "Build an unbreakable English speaking streak. Enable notification access so SpeakMate AI can remind you at your ideal daily practice time.",
+                    text = stringResource(R.string.notif_gate_desc),
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
@@ -873,7 +891,7 @@ fun NotificationPermissionGateScreen(
                             )
                             Spacer(Modifier.width(10.dp))
                             Text(
-                                text = "Choose Your Daily Practice Time",
+                                text = stringResource(R.string.notif_gate_choose_time),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
                             )
@@ -896,7 +914,7 @@ fun NotificationPermissionGateScreen(
                             }
                         }
                         Text(
-                            text = "One gentle nudge per day — zero spam, 100% customizable anytime in Settings.",
+                            text = stringResource(R.string.notif_gate_nudge_note),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -916,13 +934,13 @@ fun NotificationPermissionGateScreen(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
-                                text = "Notification Access Required for Daily Reminders",
+                                text = stringResource(R.string.notif_gate_denied_title),
                                 style = MaterialTheme.typography.titleSmall,
                                 color = Coral500,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "Android blocked notifications. Tap \"Allow Notification Access\" again or open System Notification Settings to turn notifications on.",
+                                text = stringResource(R.string.notif_gate_denied_desc),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onBackground
                             )
@@ -939,7 +957,7 @@ fun NotificationPermissionGateScreen(
                             ) {
                                 Icon(Icons.Default.Settings, contentDescription = null)
                                 Spacer(Modifier.width(8.dp))
-                                Text("Open Notification Settings")
+                                Text(stringResource(R.string.notif_gate_open_settings))
                             }
                         }
                     }
@@ -978,7 +996,7 @@ fun NotificationPermissionGateScreen(
                         Icon(Icons.Default.NotificationsActive, contentDescription = null, tint = Color.White)
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "Allow Notification Access & Continue",
+                            text = stringResource(R.string.notif_gate_allow_btn),
                             style = MaterialTheme.typography.labelLarge,
                             color = Color.White,
                             fontWeight = FontWeight.Bold
@@ -989,7 +1007,7 @@ fun NotificationPermissionGateScreen(
                     Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Emerald500, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = "Required at setup to protect your daily English streak",
+                        text = stringResource(R.string.notif_gate_required_note),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1072,10 +1090,10 @@ fun ProfileSetupAndPlacementScreen(
 
             when (step) {
                 0 -> {
-                    Text("Personalize Your Learning", style = MaterialTheme.typography.headlineMedium)
+                    Text(stringResource(R.string.onboarding_title), style = MaterialTheme.typography.headlineMedium)
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "Tailor AI explanations, daily targets, and Bengali support.",
+                        stringResource(R.string.onboarding_subtitle),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1100,14 +1118,14 @@ fun ProfileSetupAndPlacementScreen(
                             if (photoUri.isNotBlank()) {
                                 AsyncImage(
                                     model = photoUri,
-                                    contentDescription = "Profile photo",
+                                    contentDescription = stringResource(R.string.onboarding_photo_cd),
                                     modifier = Modifier.fillMaxSize(),
                                     contentScale = ContentScale.Crop
                                 )
                             } else {
                                 Icon(
                                     Icons.Default.AddAPhoto,
-                                    contentDescription = "Select profile photo",
+                                    contentDescription = stringResource(R.string.onboarding_select_photo_cd),
                                     tint = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
                             }
@@ -1116,7 +1134,7 @@ fun ProfileSetupAndPlacementScreen(
                         OutlinedTextField(
                             value = username,
                             onValueChange = { username = it },
-                            label = { Text("Username") },
+                            label = { Text(stringResource(R.string.onboarding_username_label)) },
                             singleLine = true,
                             modifier = Modifier
                                 .weight(1f)
@@ -1125,7 +1143,7 @@ fun ProfileSetupAndPlacementScreen(
                     }
 
                     Spacer(Modifier.height(18.dp))
-                    Text("Native Language", style = MaterialTheme.typography.titleMedium)
+                    Text(stringResource(R.string.onboarding_native_lang), style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(8.dp))
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1141,7 +1159,7 @@ fun ProfileSetupAndPlacementScreen(
                     }
 
                     Spacer(Modifier.height(16.dp))
-                    Text("Learning Goals", style = MaterialTheme.typography.titleMedium)
+                    Text(stringResource(R.string.onboarding_learning_goals), style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(8.dp))
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1161,12 +1179,12 @@ fun ProfileSetupAndPlacementScreen(
                     }
 
                     Spacer(Modifier.height(16.dp))
-                    Text("Daily Practice Goal", style = MaterialTheme.typography.titleMedium)
+                    Text(stringResource(R.string.onboarding_daily_goal), style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         dailyTimes.forEach { mins ->
                             ClayChip(
-                                label = "${mins}m",
+                                label = stringResource(R.string.onboarding_minutes_short, mins),
                                 selected = dailyMinutes == mins,
                                 onClick = { dailyMinutes = mins }
                             )
@@ -1174,7 +1192,7 @@ fun ProfileSetupAndPlacementScreen(
                     }
 
                     Spacer(Modifier.height(16.dp))
-                    Text("Self-Estimated English Level", style = MaterialTheme.typography.titleMedium)
+                    Text(stringResource(R.string.onboarding_self_level), style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(8.dp))
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1191,7 +1209,7 @@ fun ProfileSetupAndPlacementScreen(
 
                     Spacer(Modifier.height(24.dp))
                     ClayButton(
-                        text = "Continue to Placement Check",
+                        text = stringResource(R.string.onboarding_continue_placement),
                         onClick = { step = 1 },
                         height = 54.dp,
                         modifier = Modifier
@@ -1204,12 +1222,12 @@ fun ProfileSetupAndPlacementScreen(
                     val questions = AssessmentsCatalog.placementTest.questions
                     val q = questions[quizIndex]
                     Text(
-                        "Initial Placement Check (${quizIndex + 1}/${questions.size})",
+                        stringResource(R.string.onboarding_placement_title, quizIndex + 1, questions.size),
                         style = MaterialTheme.typography.headlineMedium
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "Answer these quick questions so SpeakMate AI recommends your ideal CEFR starting path.",
+                        stringResource(R.string.onboarding_placement_subtitle),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1245,7 +1263,7 @@ fun ProfileSetupAndPlacementScreen(
                     Spacer(Modifier.height(20.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         ClayButton(
-                            text = "Use $selectedLevel Level",
+                            text = stringResource(R.string.onboarding_use_level, selectedLevel),
                             containerColor = Sapphire800,
                             onClick = {
                                 placementDone = false
@@ -1254,7 +1272,11 @@ fun ProfileSetupAndPlacementScreen(
                             modifier = Modifier.weight(1f)
                         )
                         ClayButton(
-                            text = if (quizIndex + 1 < questions.size) "Next" else "Finish Test",
+                            text = if (quizIndex + 1 < questions.size) {
+                                stringResource(R.string.onboarding_next)
+                            } else {
+                                stringResource(R.string.onboarding_finish_test)
+                            },
                             enabled = selectedAnswer != -1,
                             onClick = {
                                 val nextCorrect = if (selectedAnswer == q.correctIndex) correctCount + 1 else correctCount
@@ -1280,9 +1302,9 @@ fun ProfileSetupAndPlacementScreen(
 
                 else -> {
                     val pathNote = when (selectedLevel) {
-                        "A1", "A2" -> "Beginner & Daily Conversation foundations + Guided AI Speaking Tutor + Bengali Grammar Support."
-                        "B1", "B2" -> "Intermediate Fluency + 60-Second Fluency X-Ray + Business & Interview Scenarios."
-                        else -> "Advanced C1–C2 Rhetoric, Nuance, Executive Communication & Spontaneous Debate."
+                        "A1", "A2" -> stringResource(R.string.onboarding_path_a)
+                        "B1", "B2" -> stringResource(R.string.onboarding_path_b)
+                        else -> stringResource(R.string.onboarding_path_c)
                     }
                     Column(
                         modifier = Modifier.fillMaxWidth(),
@@ -1297,7 +1319,7 @@ fun ProfileSetupAndPlacementScreen(
                         )
                         Spacer(Modifier.height(14.dp))
                         Text(
-                            "Recommended Level: $selectedLevel",
+                            stringResource(R.string.onboarding_recommended_level, selectedLevel),
                             style = MaterialTheme.typography.headlineLarge,
                             fontWeight = FontWeight.ExtraBold
                         )
@@ -1317,13 +1339,13 @@ fun ProfileSetupAndPlacementScreen(
                                         size = 38.dp
                                     )
                                     Spacer(Modifier.width(10.dp))
-                                    Text("Your Personalized Learning Path", style = MaterialTheme.typography.titleMedium, color = Sapphire950)
+                                    Text(stringResource(R.string.onboarding_path_title), style = MaterialTheme.typography.titleMedium, color = Sapphire950)
                                 }
                                 Spacer(Modifier.height(10.dp))
                                 Text(pathNote, style = MaterialTheme.typography.bodyMedium, color = Sapphire900)
                                 Spacer(Modifier.height(8.dp))
                                 Text(
-                                    "Daily Target: $dailyMinutes min/day • Support: $nativeLanguage",
+                                    stringResource(R.string.onboarding_target_summary, dailyMinutes, nativeLanguage),
                                     style = MaterialTheme.typography.labelLarge,
                                     color = Sapphire950
                                 )
@@ -1331,7 +1353,7 @@ fun ProfileSetupAndPlacementScreen(
                         }
                         Spacer(Modifier.height(24.dp))
                         ClayButton(
-                            text = "Launch SpeakMate AI",
+                            text = stringResource(R.string.onboarding_launch_btn),
                             icon = Icons.Default.CheckCircle,
                             height = 54.dp,
                             onClick = {

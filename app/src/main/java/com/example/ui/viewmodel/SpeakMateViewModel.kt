@@ -753,6 +753,82 @@ class SpeakMateViewModel(
         }
     }
 
+    fun setAppLanguage(language: com.example.core.AppLanguage) {
+        viewModelScope.launch {
+            val currentCode = localPrefs.value.appLanguage
+            val currentProfile = (profileState.value as? UiState.Success)?.data
+            val alreadySelected = currentCode.isNotBlank() &&
+                com.example.core.AppLanguage.fromCode(currentCode) == language
+            if (!alreadySelected) {
+                prefsDataStore.setAppLanguage(language.code)
+            }
+            if (currentProfile != null && currentProfile.nativeLanguage != language.aiLanguageName) {
+                repository.updateProfileFields(
+                    mapOf("nativeLanguage" to language.aiLanguageName),
+                    knownCurrent = currentProfile
+                )
+            }
+            if (!alreadySelected) {
+                _actionFeedback.value = when (language) {
+                    com.example.core.AppLanguage.BENGALI -> "ভাষা পরিবর্তিত হয়েছে: বাংলা"
+                    com.example.core.AppLanguage.HINDI -> "भाषा बदल दी गई है: हिन्दी"
+                    com.example.core.AppLanguage.ENGLISH -> "Language switched to English"
+                }
+            }
+        }
+    }
+
+    fun setLearningLanguage(language: com.example.core.LearningLanguage) {
+        viewModelScope.launch {
+            val current = effectiveLearningLanguage()
+            prefsDataStore.setLearningLanguage(language.code)
+            if (current != language) {
+                tutorHistory.clear()
+                activeTutorSessionId = ""
+                voiceCallHistory.clear()
+                seedWelcomeTutorMessage()
+                val appLang = effectiveAppLanguage()
+                _actionFeedback.value = when (language) {
+                    com.example.core.LearningLanguage.HINDI -> when (appLang) {
+                        com.example.core.AppLanguage.BENGALI -> "শেখার ভাষা: हिन्दी (ব্যাখ্যা বাংলায়)"
+                        com.example.core.AppLanguage.HINDI -> "सीखने की भाषा: हिन्दी"
+                        com.example.core.AppLanguage.ENGLISH -> "Learning language switched to Hindi (हिन्दी)"
+                    }
+                    com.example.core.LearningLanguage.ENGLISH -> when (appLang) {
+                        com.example.core.AppLanguage.BENGALI -> "শেখার ভাষা: English (ব্যাখ্যা বাংলায়)"
+                        com.example.core.AppLanguage.HINDI -> "सीखने की भाषा: English (व्याख्या हिन्दी में)"
+                        com.example.core.AppLanguage.ENGLISH -> "Learning language switched to English"
+                    }
+                }
+            }
+        }
+    }
+
+    internal fun effectiveAppLanguage(): com.example.core.AppLanguage {
+        val savedCode = localPrefs.value.appLanguage
+        if (savedCode.isNotBlank()) {
+            return com.example.core.AppLanguage.fromCode(savedCode)
+        }
+        val profileLang = (profileState.value as? UiState.Success)?.data?.nativeLanguage
+        return com.example.core.AppLanguage.fromCode(profileLang)
+    }
+
+    internal fun effectiveLearningLanguage(): com.example.core.LearningLanguage {
+        return com.example.core.LearningLanguage.fromCode(localPrefs.value.learningLanguage)
+    }
+
+    private fun effectiveLearningLanguageName(): String {
+        return effectiveLearningLanguage().aiLanguageName
+    }
+
+    private fun effectiveAiLanguageName(profile: UserProfile?): String {
+        val savedCode = localPrefs.value.appLanguage
+        if (savedCode.isNotBlank()) {
+            return com.example.core.AppLanguage.fromCode(savedCode).aiLanguageName
+        }
+        return profile?.nativeLanguage?.takeIf { it.isNotBlank() } ?: "Bengali"
+    }
+
     fun updateSubscriptionFromBilling(active: Boolean, tier: String) {
         // Premium entitlement fields are locked to server-verified writes in Firestore rules.
         // Kept for compatibility with BillingManager without writing directly from the client.
@@ -904,12 +980,51 @@ class SpeakMateViewModel(
     // --- AI Speaking Tutor ---
     private fun seedWelcomeTutorMessage() {
         val scenario = _tutorScenario.value
-        val greeting = when (scenario) {
-            "Job interviews" -> "Hello! Welcome to your mock interview practice. Tell me a little about yourself and your goals."
-            "Travelling" -> "Hi there! Imagine we just arrived at Heathrow Airport. Where are you traveling today?"
-            "Restaurants" -> "Good evening! Welcome to SpeakMate Bistro. Would you like to see the menu or hear today's specials?"
-            "Business English" -> "Good morning! Let's start our weekly project sync. What milestone are you focusing on this week?"
-            else -> "Hello! I'm SpeakMate, your AI English tutor. How has your day been so far?"
+        val learningLang = effectiveLearningLanguage()
+        val explanationLang = effectiveAppLanguage()
+        val isHindiLearning = learningLang == com.example.core.LearningLanguage.HINDI
+        val greeting = if (isHindiLearning) {
+            when (scenario) {
+                "Job interviews" -> "नमस्ते! आपके मॉक इंटरव्यू अभ्यास में स्वागत है। कृपया अपने बारे में थोड़ा बताइए। (Namaste! Apne baare mein thoda bataiye.)"
+                "Travelling" -> "नमस्ते! मान लीजिए हम नई दिल्ली स्टेशन पर हैं। आज आप कहाँ जाना चाहते हैं? (Aaj aap kahan jaana chahte hain?)"
+                "Restaurants" -> "शुभ संध्या! SpeakMate रेस्टोरेंट में आपका स्वागत है। आप क्या ऑर्डर करना चाहेंगे? (Aap kya order karna chahenge?)"
+                "Business English" -> "सुप्रभात! चलिए आज की मीटिंग शुरू करते हैं। इस हफ्ते आप किस काम पर ध्यान दे रहे हैं? (Is hafte aap kis kaam par dhyan de rahe hain?)"
+                else -> "नमस्ते! मैं SpeakMate हूँ, आपका AI हिन्दी ट्यूटर। आपका दिन कैसा चल रहा है? (Aapka din kaisa chal raha hai?)"
+            }
+        } else {
+            when (scenario) {
+                "Job interviews" -> "Hello! Welcome to your mock interview practice. Tell me a little about yourself and your goals."
+                "Travelling" -> "Hi there! Imagine we just arrived at Heathrow Airport. Where are you traveling today?"
+                "Restaurants" -> "Good evening! Welcome to SpeakMate Bistro. Would you like to see the menu or hear today's specials?"
+                "Business English" -> "Good morning! Let's start our weekly project sync. What milestone are you focusing on this week?"
+                else -> "Hello! I'm SpeakMate, your AI English tutor. How has your day been so far?"
+            }
+        }
+        val helperNote = if (isHindiLearning) {
+            when (explanationLang) {
+                com.example.core.AppLanguage.BENGALI -> "সহজে হিন্দি অনুশীলন শুরু করুন—বাংলায় লিখলেও বা হিন্দিতে বললেও আমি বাংলায় ব্যাখ্যা করব।"
+                com.example.core.AppLanguage.HINDI -> "आसानी से शुरुआत करें—अपने बारे में या अपने दिन के बारे में कुछ वाक्य बोलें।"
+                com.example.core.AppLanguage.ENGLISH -> "Start easily—speak or type in Hindi (or ask in English) and I will explain in English."
+            }
+        } else {
+            when (explanationLang) {
+                com.example.core.AppLanguage.BENGALI -> "সহজে শুরু করুন—আপনার নিজের সম্পর্কে বা আজকের দিনটি কেমন যাচ্ছে বলুন।"
+                com.example.core.AppLanguage.HINDI -> "आसानी से शुरू करें—अपने बारे में या आज के दिन के बारे में अंग्रेजी में बताएं।"
+                com.example.core.AppLanguage.ENGLISH -> "Start easily—tell me about yourself or how your day is going."
+            }
+        }
+        val suggestions = if (isHindiLearning) {
+            listOf(
+                "मेरा दिन बहुत अच्छा रहा! (Mera din bahut accha raha!)",
+                "मैं हिन्दी बोलना सीख रहा हूँ। (Main Hindi bolna seekh raha hoon.)",
+                "क्या हम बाज़ार में बातचीत का अभ्यास कर सकते हैं?"
+            )
+        } else {
+            listOf(
+                "My day has been productive so far!",
+                "I'm a bit tired, but excited to practice English.",
+                "Can we practice polite conversation?"
+            )
         }
         _tutorMessages.value = listOf(
             TutorMessage(
@@ -923,15 +1038,11 @@ class SpeakMateViewModel(
                     originalSentence = "",
                     correctedSentence = "",
                     mistakeExplanation = "",
-                    bengaliExplanation = "সহজে শুরু করুন—আপনার নিজের সম্পর্কে বা আজকের দিনটি কেমন যাচ্ছে বলুন।",
+                    bengaliExplanation = helperNote,
                     naturalAlternative = "",
                     fluencyTip = "Tap the mic button to speak naturally, or tap a suggested reply below.",
                     repeatPrompt = "",
-                    suggestedReplies = listOf(
-                        "My day has been productive so far!",
-                        "I'm a bit tired, but excited to practice English.",
-                        "Can we practice polite conversation?"
-                    )
+                    suggestedReplies = suggestions
                 )
             )
         )
@@ -1004,17 +1115,26 @@ class SpeakMateViewModel(
         val appCfg = (appConfigState.value as? UiState.Success)?.data
         val geminiVoiceAllowed = appCfg?.aiVoiceEnabled ?: true
         val hasBn = containsBengaliScript(spoken)
-        val forceGeminiForMissingLocalBn = hasBn && !voiceEngine.isBengaliTtsAvailable && geminiVoiceAllowed
+        val hasHi = com.example.voice.containsDevanagariScript(spoken)
+        val learningLangName = effectiveLearningLanguageName()
+        val forceGeminiForMissingLocalScript =
+            ((hasBn && !voiceEngine.isBengaliTtsAvailable) || (hasHi && !voiceEngine.isHindiTtsAvailable)) &&
+                geminiVoiceAllowed
         val isShortWord = spoken.length <= 24 && !spoken.contains(' ')
-        if (!forceGeminiForMissingLocalBn && (!geminiVoiceAllowed || prefs.aiVoiceMode == "DEVICE_FAST" || isShortWord)) {
-            voiceEngine.speak(spoken, utteranceId, preferBengali = hasBn)
+        if (!forceGeminiForMissingLocalScript && (!geminiVoiceAllowed || prefs.aiVoiceMode == "DEVICE_FAST" || isShortWord)) {
+            val preferredScript = when {
+                hasBn -> com.example.voice.SpeechScript.BENGALI
+                hasHi -> com.example.voice.SpeechScript.DEVANAGARI
+                else -> null
+            }
+            voiceEngine.speak(spoken, utteranceId, preferBengali = hasBn, preferredScript = preferredScript)
             return
         }
 
         aiVoiceJob = viewModelScope.launch {
             try {
                 voiceEngine.setSynthesizingAiVoice(true)
-                val result = aiService.synthesizeAiVoice(spoken, prefs.aiVoicePersona)
+                val result = aiService.synthesizeAiVoice(spoken, prefs.aiVoicePersona, learningLanguage = learningLangName)
                 voiceEngine.setSynthesizingAiVoice(false)
                 if (!forceSpeak && voiceEngine.isListening.value) return@launch
 
@@ -1082,10 +1202,11 @@ class SpeakMateViewModel(
                     history = tutorHistory.toList(),
                     scenario = _tutorScenario.value,
                     difficulty = _tutorDifficulty.value,
-                    nativeLanguage = profile?.nativeLanguage ?: "Bengali",
+                    nativeLanguage = effectiveAiLanguageName(profile),
                     cefrLevel = profile?.cefrLevel ?: "A2",
                     fastMode = effectiveFastMode(prefs),
                     coachStyle = effectiveCoachStyle(prefs),
+                    learningLanguage = effectiveLearningLanguageName(),
                     onPartialReply = { partial ->
                         _tutorState.value = AiTaskState.Streaming(partial)
                     }
@@ -1170,11 +1291,21 @@ class SpeakMateViewModel(
         val current = _voiceCallState.value
         val activeScenario = scenarioOverride?.takeIf { it.isNotBlank() } ?: _tutorScenario.value
         val persona = current.selectedPersona
-        val greeting = when (activeScenario) {
-            "Job interviews" -> "Hi, I'm ${persona.displayName}! Ready for a quick mock interview? Tell me a bit about yourself."
-            "Travelling" -> "Hey, I'm ${persona.displayName}! Where are you hoping to travel next?"
-            "Business English" -> "Hi, I'm ${persona.displayName}! What are you focusing on at work or college today?"
-            else -> "Hi! I'm ${persona.displayName}, your speaking partner. How's your day going?"
+        val isHindiLearning = effectiveLearningLanguage() == com.example.core.LearningLanguage.HINDI
+        val greeting = if (isHindiLearning) {
+            when (activeScenario) {
+                "Job interviews" -> "नमस्ते! मैं ${persona.displayName} हूँ। क्या आप मॉक इंटरव्यू के लिए तैयार हैं? अपने बारे में थोड़ा बताइए।"
+                "Travelling" -> "नमस्ते! मैं ${persona.displayName} हूँ। आप अगली बार कहाँ घूमने जाना चाहते हैं?"
+                "Business English" -> "नमस्ते! मैं ${persona.displayName} हूँ। आज आप काम या पढ़ाई में किस चीज़ पर ध्यान दे रहे हैं?"
+                else -> "नमस्ते! मैं ${persona.displayName} हूँ, आपका हिन्दी प्रैक्टिस पार्टनर। आज आपका दिन कैसा चल रहा है?"
+            }
+        } else {
+            when (activeScenario) {
+                "Job interviews" -> "Hi, I'm ${persona.displayName}! Ready for a quick mock interview? Tell me a bit about yourself."
+                "Travelling" -> "Hey, I'm ${persona.displayName}! Where are you hoping to travel next?"
+                "Business English" -> "Hi, I'm ${persona.displayName}! What are you focusing on at work or college today?"
+                else -> "Hi! I'm ${persona.displayName}, your speaking partner. How's your day going?"
+            }
         }
         voiceCallHistory.add(AiChatMessage("model", greeting))
 
@@ -1344,7 +1475,11 @@ class SpeakMateViewModel(
             isProcessingTurn = false,
             statusLabel = "Listening..."
         )
-        voiceEngine.startListening(continuous = false, fastEndpoint = true)
+        voiceEngine.startListening(
+            continuous = false,
+            fastEndpoint = true,
+            languageTag = effectiveLearningLanguage().speechLocaleTag
+        )
     }
 
     fun replayLastAiSlowly() {
@@ -1415,8 +1550,9 @@ class SpeakMateViewModel(
                     personaName = persona.displayName,
                     scenario = _voiceCallState.value.scenario,
                     difficulty = _tutorDifficulty.value,
-                    nativeLanguage = profile?.nativeLanguage ?: "Bengali",
+                    nativeLanguage = effectiveAiLanguageName(profile),
                     cefrLevel = profile?.cefrLevel ?: "A2",
+                    learningLanguage = effectiveLearningLanguageName(),
                     onPartialReply = { partial ->
                         if (_voiceCallState.value.isActive) {
                             _voiceCallState.value = _voiceCallState.value.copy(
@@ -1509,13 +1645,23 @@ class SpeakMateViewModel(
         val geminiVoiceAllowed = appCfg?.aiVoiceEnabled ?: true
         val speedMode = _voiceCallState.value.voiceMode
         val hasBn = containsBengaliScript(spoken)
-        val forceGeminiForMissingLocalBn = hasBn && !voiceEngine.isBengaliTtsAvailable && geminiVoiceAllowed
-        if (!forceGeminiForMissingLocalBn && (!geminiVoiceAllowed || speedMode == CallVoiceSpeedMode.INSTANT)) {
+        val hasHi = com.example.voice.containsDevanagariScript(spoken)
+        val learningLangName = effectiveLearningLanguageName()
+        val forceGeminiForMissingLocalScript =
+            ((hasBn && !voiceEngine.isBengaliTtsAvailable) || (hasHi && !voiceEngine.isHindiTtsAvailable)) &&
+                geminiVoiceAllowed
+        if (!forceGeminiForMissingLocalScript && (!geminiVoiceAllowed || speedMode == CallVoiceSpeedMode.INSTANT)) {
+            val preferredScript = when {
+                hasBn -> com.example.voice.SpeechScript.BENGALI
+                hasHi -> com.example.voice.SpeechScript.DEVANAGARI
+                else -> null
+            }
             voiceEngine.speak(
                 text = spoken,
                 utteranceId = utteranceId,
                 pitch = persona.voicePitch,
-                preferBengali = hasBn
+                preferBengali = hasBn,
+                preferredScript = preferredScript
             )
             return
         }
@@ -1523,7 +1669,7 @@ class SpeakMateViewModel(
         aiVoiceJob = viewModelScope.launch {
             try {
                 voiceEngine.setSynthesizingAiVoice(true)
-                val result = aiService.synthesizeAiVoice(spoken, persona.voiceName)
+                val result = aiService.synthesizeAiVoice(spoken, persona.voiceName, learningLanguage = learningLangName)
                 voiceEngine.setSynthesizingAiVoice(false)
                 if (!_voiceCallState.value.isActive || !_voiceCallState.value.speakerEnabled) return@launch
 
@@ -1673,7 +1819,11 @@ class SpeakMateViewModel(
 
     fun toggleAnimatedTutorMicLanguage() {
         val current = _animatedTutorState.value.micLanguageTag
-        val next = if (current.startsWith("bn", ignoreCase = true)) "en-US" else "bn-BD"
+        val next = when {
+            current.startsWith("en", ignoreCase = true) -> "hi-IN"
+            current.startsWith("hi", ignoreCase = true) -> "bn-BD"
+            else -> "en-US"
+        }
         _animatedTutorState.value = _animatedTutorState.value.copy(micLanguageTag = next)
     }
 
@@ -1693,17 +1843,24 @@ class SpeakMateViewModel(
     fun selectAnimatedTutorLanguage(mode: AnimatedTutorLanguageMode) {
         val state = _animatedTutorState.value
         if (!state.isActive || state.isProcessing) return
-        val nextMicTag = if (mode == AnimatedTutorLanguageMode.LEARN_BENGALI) "bn-BD" else "en-US"
+        val nextMicTag = when (mode) {
+            AnimatedTutorLanguageMode.LEARN_BENGALI -> "bn-BD"
+            AnimatedTutorLanguageMode.LEARN_HINDI -> "hi-IN"
+            else -> effectiveLearningLanguage().speechLocaleTag
+        }
         _animatedTutorState.value = state.copy(
             languageMode = mode,
             micLanguageTag = nextMicTag,
             activeHint = ""
         )
+        val explanationLang = effectiveAppLanguage().aiLanguageName
         val userChoiceText = when (mode) {
             AnimatedTutorLanguageMode.ENGLISH_ONLY ->
                 "I'd like to practice English to English."
             AnimatedTutorLanguageMode.LEARN_BENGALI ->
                 "Please teach me the Bengali language and natural daily Bengali replies!"
+            AnimatedTutorLanguageMode.LEARN_HINDI ->
+                "Please teach me spoken Hindi (हिन्दी) with explanations in $explanationLang!"
             else ->
                 "Please help me with ${mode.chipLabel} (${mode.nativeLanguageName}) explanations and daily replies when needed."
         }
@@ -1790,7 +1947,16 @@ class SpeakMateViewModel(
                 val cur = _animatedTutorState.value
                 val avatar = cur.selectedAvatar
                 val langMode = cur.languageMode
-                val nativeLang = langMode?.nativeLanguageName ?: (profile?.nativeLanguage ?: "Bengali")
+                val learningLang = when (langMode) {
+                    AnimatedTutorLanguageMode.LEARN_HINDI -> "Hindi"
+                    AnimatedTutorLanguageMode.ENGLISH_ONLY -> "English"
+                    AnimatedTutorLanguageMode.LEARN_BENGALI -> "English"
+                    else -> effectiveLearningLanguageName()
+                }
+                val nativeLang = when (langMode) {
+                    AnimatedTutorLanguageMode.LEARN_HINDI -> effectiveAiLanguageName(profile)
+                    else -> langMode?.nativeLanguageName ?: effectiveAiLanguageName(profile)
+                }
                 val englishOnly = langMode == AnimatedTutorLanguageMode.ENGLISH_ONLY
                 val learnBengali = langMode == AnimatedTutorLanguageMode.LEARN_BENGALI
 
@@ -1803,6 +1969,7 @@ class SpeakMateViewModel(
                     cefrLevel = profile?.cefrLevel ?: "A2",
                     englishOnlyMode = englishOnly,
                     learnBengaliMode = learnBengali,
+                    learningLanguage = learningLang,
                     onPartialReply = { partial ->
                         if (_animatedTutorState.value.isActive) {
                             _animatedTutorState.value = _animatedTutorState.value.copy(
@@ -1900,14 +2067,28 @@ class SpeakMateViewModel(
         val geminiVoiceAllowed = appCfg?.aiVoiceEnabled ?: true
         val fastMode = _animatedTutorState.value.fastMode
         val hasBn = containsBengaliScript(spoken)
-        val forceGeminiForMissingLocalBn = hasBn && !voiceEngine.isBengaliTtsAvailable && geminiVoiceAllowed
-        if (!forceGeminiForMissingLocalBn && (forceDeviceTtsSlow || !geminiVoiceAllowed || fastMode)) {
+        val hasHi = com.example.voice.containsDevanagariScript(spoken)
+        val learningLangName = if (_animatedTutorState.value.languageMode == AnimatedTutorLanguageMode.LEARN_HINDI) {
+            "Hindi"
+        } else {
+            effectiveLearningLanguageName()
+        }
+        val forceGeminiForMissingLocalScript =
+            ((hasBn && !voiceEngine.isBengaliTtsAvailable) || (hasHi && !voiceEngine.isHindiTtsAvailable)) &&
+                geminiVoiceAllowed
+        if (!forceGeminiForMissingLocalScript && (forceDeviceTtsSlow || !geminiVoiceAllowed || fastMode)) {
+            val preferredScript = when {
+                hasBn -> com.example.voice.SpeechScript.BENGALI
+                hasHi -> com.example.voice.SpeechScript.DEVANAGARI
+                else -> null
+            }
             voiceEngine.speak(
                 text = spoken,
                 utteranceId = utteranceId,
                 pitch = avatar.voicePitch,
                 rateOverride = if (forceDeviceTtsSlow) 0.78f else null,
-                preferBengali = hasBn
+                preferBengali = hasBn,
+                preferredScript = preferredScript
             )
             return
         }
@@ -1915,7 +2096,7 @@ class SpeakMateViewModel(
         aiVoiceJob = viewModelScope.launch {
             try {
                 voiceEngine.setSynthesizingAiVoice(true)
-                val result = aiService.synthesizeAiVoice(spoken, avatar.voiceName)
+                val result = aiService.synthesizeAiVoice(spoken, avatar.voiceName, learningLanguage = learningLangName)
                 voiceEngine.setSynthesizingAiVoice(false)
                 if (!_animatedTutorState.value.isActive || !_animatedTutorState.value.isSpeakingEnabled) return@launch
 
@@ -2044,7 +2225,8 @@ class SpeakMateViewModel(
 
         viewModelScope.launch {
             try {
-                val cefr = (profileState.value as? UiState.Success)?.data?.cefrLevel ?: "B1"
+                val profile = (profileState.value as? UiState.Success)?.data
+                val cefr = profile?.cefrLevel ?: "B1"
                 val eval: FluencyXRayEvaluation = aiService.evaluateFluencyXRay(
                     topic = _xRayState.value.topic,
                     transcript = transcript,
@@ -2052,7 +2234,9 @@ class SpeakMateViewModel(
                     wordsPerMinute = wpm,
                     fillerCount = fillers,
                     cefrLevel = cefr,
-                    fastMode = effectiveFastMode(localPrefs.value)
+                    fastMode = effectiveFastMode(localPrefs.value),
+                    nativeLanguage = effectiveAiLanguageName(profile),
+                    learningLanguage = effectiveLearningLanguageName()
                 )
                 val report = FluencyReport(
                     topic = _xRayState.value.topic,
@@ -2213,17 +2397,26 @@ class SpeakMateViewModel(
             _wordLookupState.value = AiTaskState.Error(requireSubscriptionMessage())
             return
         }
-        val localHit = VocabularyCatalog.quickLookupDictionary[clean.lowercase(Locale.US)]
-        if (localHit != null) {
-            _wordLookupState.value = AiTaskState.Success(
-                clean to "${localHit.first}\nবাংলা: ${localHit.second}"
-            )
-            return
+        val isHindiLearning = effectiveLearningLanguage() == com.example.core.LearningLanguage.HINDI
+        if (!isHindiLearning) {
+            val localHit = VocabularyCatalog.quickLookupDictionary[clean.lowercase(Locale.US)]
+            if (localHit != null) {
+                _wordLookupState.value = AiTaskState.Success(
+                    clean to "${localHit.first}\nবাংলা: ${localHit.second}"
+                )
+                return
+            }
         }
         _wordLookupState.value = AiTaskState.Loading
         viewModelScope.launch {
             try {
-                val meaning = aiService.quickTranslateWord(clean, contextSentence)
+                val targetLang = effectiveAiLanguageName((profileState.value as? UiState.Success)?.data)
+                val meaning = aiService.quickTranslateWord(
+                    word = clean,
+                    contextSentence = contextSentence,
+                    targetLanguage = targetLang,
+                    learningLanguage = effectiveLearningLanguageName()
+                )
                 _wordLookupState.value = AiTaskState.Success(clean to meaning)
             } catch (e: CancellationException) {
                 throw e
@@ -2250,14 +2443,15 @@ class SpeakMateViewModel(
         _lessonGenState.value = AiTaskState.Loading
         viewModelScope.launch {
             try {
-                val nativeLang = (profileState.value as? UiState.Success)?.data?.nativeLanguage ?: "Bengali"
+                val nativeLang = effectiveAiLanguageName((profileState.value as? UiState.Success)?.data)
                 val generated = aiService.generateCustomLesson(
                     cefrLevel = cefrLevel,
                     goal = goal.ifBlank { "Fluent Speaking" },
                     topic = topic.trim(),
                     durationMinutes = durationMinutes,
                     nativeLanguage = nativeLang,
-                    fastMode = effectiveFastMode(localPrefs.value)
+                    fastMode = effectiveFastMode(localPrefs.value),
+                    learningLanguage = effectiveLearningLanguageName()
                 )
                 prefsDataStore.recordAiUsage(todayIso(), isLessonGen = true)
                 _lessonGenState.value = AiTaskState.Success(generated)
@@ -2319,10 +2513,11 @@ class SpeakMateViewModel(
                 val prefs = localPrefs.value
                 val full = aiService.streamTeacherAnswer(
                     question = cleaned,
-                    nativeLanguage = profile?.nativeLanguage ?: "Bengali",
+                    nativeLanguage = effectiveAiLanguageName(profile),
                     cefrLevel = profile?.cefrLevel ?: "B1",
                     fastMode = effectiveFastMode(prefs),
                     coachStyle = effectiveCoachStyle(prefs),
+                    learningLanguage = effectiveLearningLanguageName(),
                     onPartialText = { partial ->
                         targetState.value = AiTaskState.Streaming(partial)
                     }

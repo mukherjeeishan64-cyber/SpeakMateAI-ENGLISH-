@@ -166,7 +166,8 @@ object FamGatewayApiClient {
             httpCode == 400 -> serverErr.ifBlank { "Invalid AI request. Please try again." }
             httpCode == 401 -> serverErr.ifBlank { "Please sign in again to use SpeakMate AI." }
             httpCode == 403 -> serverErr.ifBlank { "An active One-Day Trial or Premium plan is required to use SpeakMate AI features." }
-            httpCode == 404 -> "AI service is temporarily unavailable. Please try again later."
+            httpCode == 404 -> "The requested AI feature is not available right now. Please try again later."
+            httpCode == 422 -> serverErr.ifBlank { "I couldn't respond to that message. Please rephrase and try again." }
             httpCode == 429 -> serverErr.ifBlank { "Daily AI fair-use limit reached. Your quota resets automatically at 00:00 UTC." }
             httpCode in 500..504 -> serverErr.ifBlank { "AI service is temporarily unavailable. Please try again." }
             serverErr.isNotBlank() -> serverErr

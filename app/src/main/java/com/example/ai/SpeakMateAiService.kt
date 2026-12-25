@@ -336,6 +336,7 @@ class SpeakMateAiService {
         cefrLevel: String,
         fastMode: Boolean = true,
         coachStyle: String = "ADVANCED_COACH",
+        learningLanguage: String = "English",
         onPartialReply: (String) -> Unit = {}
     ): TutorReply {
         val body = JSONObject()
@@ -344,6 +345,7 @@ class SpeakMateAiService {
             .put("scenario", scenario)
             .put("difficulty", difficulty)
             .put("nativeLanguage", nativeLanguage)
+            .put("learningLanguage", learningLanguage)
             .put("cefrLevel", cefrLevel)
             .put("fastMode", fastMode)
             .put("coachStyle", coachStyle)
@@ -377,6 +379,7 @@ class SpeakMateAiService {
         difficulty: String,
         nativeLanguage: String,
         cefrLevel: String,
+        learningLanguage: String = "English",
         onPartialReply: (String) -> Unit,
         onReplyReadyToSpeak: (String) -> Unit
     ): VoiceCallTurnResult {
@@ -387,6 +390,7 @@ class SpeakMateAiService {
             .put("scenario", scenario)
             .put("difficulty", difficulty)
             .put("nativeLanguage", nativeLanguage)
+            .put("learningLanguage", learningLanguage)
             .put("cefrLevel", cefrLevel)
 
         val res = FamGatewayApiClient.postAuthedAiJson("ai/voice-call", body)
@@ -413,6 +417,7 @@ class SpeakMateAiService {
         cefrLevel: String,
         englishOnlyMode: Boolean,
         learnBengaliMode: Boolean = false,
+        learningLanguage: String = "English",
         onPartialReply: (String) -> Unit,
         onReplyReadyToSpeak: (String) -> Unit
     ): AnimatedTutorTurnResult {
@@ -422,6 +427,7 @@ class SpeakMateAiService {
             .put("tutorName", tutorName)
             .put("topic", topic)
             .put("nativeLanguage", nativeLanguage)
+            .put("learningLanguage", learningLanguage)
             .put("cefrLevel", cefrLevel)
             .put("englishOnlyMode", englishOnlyMode)
             .put("learnBengaliMode", learnBengaliMode)
@@ -456,7 +462,9 @@ class SpeakMateAiService {
         wordsPerMinute: Int,
         fillerCount: Int,
         cefrLevel: String,
-        fastMode: Boolean = true
+        fastMode: Boolean = true,
+        nativeLanguage: String = "English",
+        learningLanguage: String = "English"
     ): FluencyXRayEvaluation {
         val body = JSONObject()
             .put("topic", topic)
@@ -465,6 +473,8 @@ class SpeakMateAiService {
             .put("wordsPerMinute", wordsPerMinute)
             .put("fillerCount", fillerCount)
             .put("cefrLevel", cefrLevel)
+            .put("nativeLanguage", nativeLanguage)
+            .put("learningLanguage", learningLanguage)
             .put("fastMode", fastMode)
 
         val res = FamGatewayApiClient.postAuthedAiJson("ai/fluency-xray", body)
@@ -490,7 +500,8 @@ class SpeakMateAiService {
         topic: String,
         durationMinutes: Int,
         nativeLanguage: String,
-        fastMode: Boolean = true
+        fastMode: Boolean = true,
+        learningLanguage: String = "English"
     ): GeneratedLessonPayload {
         val body = JSONObject()
             .put("cefrLevel", cefrLevel)
@@ -498,6 +509,7 @@ class SpeakMateAiService {
             .put("topic", topic)
             .put("durationMinutes", durationMinutes)
             .put("nativeLanguage", nativeLanguage)
+            .put("learningLanguage", learningLanguage)
             .put("fastMode", fastMode)
 
         val res = FamGatewayApiClient.postAuthedAiJson("ai/lesson-generator", body)
@@ -520,11 +532,13 @@ class SpeakMateAiService {
         cefrLevel: String,
         fastMode: Boolean = true,
         coachStyle: String = "ADVANCED_COACH",
+        learningLanguage: String = "English",
         onPartialText: (String) -> Unit
     ): String {
         val body = JSONObject()
             .put("question", question)
             .put("nativeLanguage", nativeLanguage)
+            .put("learningLanguage", learningLanguage)
             .put("cefrLevel", cefrLevel)
             .put("fastMode", fastMode)
             .put("coachStyle", coachStyle)
@@ -535,10 +549,17 @@ class SpeakMateAiService {
         return answer
     }
 
-    suspend fun quickTranslateWord(word: String, contextSentence: String): String {
+    suspend fun quickTranslateWord(
+        word: String,
+        contextSentence: String,
+        targetLanguage: String = "Bengali",
+        learningLanguage: String = "English"
+    ): String {
         val body = JSONObject()
             .put("word", word)
             .put("contextSentence", contextSentence)
+            .put("targetLanguage", targetLanguage)
+            .put("learningLanguage", learningLanguage)
 
         val res = FamGatewayApiClient.postAuthedAiJson("ai/translate", body)
         return res.getJSONObject("data").optString("meaning")
@@ -547,7 +568,8 @@ class SpeakMateAiService {
     // --- 5. Natural AI Voice Reply Synthesis (via Authenticated Proxy) ---
     suspend fun synthesizeAiVoice(
         text: String,
-        voiceName: String = "Kore"
+        voiceName: String = "Kore",
+        learningLanguage: String = "English"
     ): AiVoiceSynthesisResult {
         val spokenText = cleanTextForSpeech(text)
         if (spokenText.isBlank()) return AiVoiceSynthesisResult.FallbackToDeviceTts
@@ -556,11 +578,12 @@ class SpeakMateAiService {
             val body = JSONObject()
                 .put("text", spokenText)
                 .put("voiceName", voiceName.ifBlank { "Kore" })
+                .put("learningLanguage", learningLanguage)
 
             val res = FamGatewayApiClient.postAuthedAiJson("ai/tts", body)
             val data = res.getJSONObject("data")
             val b64 = data.optString("audioBase64")
-            val mimeType = data.optString("mimeType", "audio/pcm;rate=24000")
+            val mimeType = data.optString("mimeType", "audio/wav")
             if (b64.isNotBlank()) {
                 val bytes = Base64.decode(b64, Base64.DEFAULT)
                 if (bytes.isNotEmpty()) {

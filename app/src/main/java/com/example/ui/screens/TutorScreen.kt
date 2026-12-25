@@ -143,7 +143,10 @@ fun TutorScreen(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
-            viewModel.voiceEngine.startListening(continuous = false)
+            viewModel.voiceEngine.startListening(
+                continuous = false,
+                languageTag = viewModel.effectiveLearningLanguage().speechLocaleTag
+            )
         }
     }
 
@@ -180,9 +183,17 @@ fun TutorScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text("AI Speaking Tutor", style = MaterialTheme.typography.titleLarge)
+                        val activeLearnLang = com.example.core.LearningLanguage.fromCode(prefs.learningLanguage)
                         Text(
-                            "$scenario • $difficulty",
+                            if (activeLearnLang == com.example.core.LearningLanguage.HINDI) {
+                                "AI हिन्दी Tutor"
+                            } else {
+                                "AI Speaking Tutor"
+                            },
+                            style = MaterialTheme.typography.titleLarge
+                        )
+                        Text(
+                            "${activeLearnLang.flagEmoji} ${activeLearnLang.nativeLabel} • $scenario • $difficulty",
                             style = MaterialTheme.typography.labelMedium,
                             color = Teal500
                         )
@@ -207,8 +218,16 @@ fun TutorScreen(
                     }
                 }
 
-                // Quick Speed + AI Voice Reply Controls
+                // Quick Learning Mode + Speed + AI Voice Reply Controls
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(com.example.core.LearningLanguage.entries) { learnLang ->
+                        ClayChip(
+                            label = "Learn ${learnLang.flagEmoji} ${learnLang.nativeLabel}",
+                            selected = com.example.core.LearningLanguage.fromCode(prefs.learningLanguage) == learnLang,
+                            onClick = { viewModel.setLearningLanguage(learnLang) },
+                            modifier = Modifier.testTag("tutor_learn_${learnLang.code}_chip")
+                        )
+                    }
                     item {
                         ClayChip(
                             label = "3D Tutor",
@@ -482,7 +501,10 @@ fun TutorScreen(
                                     Manifest.permission.RECORD_AUDIO
                                 ) == PackageManager.PERMISSION_GRANTED
                                 if (granted) {
-                                    viewModel.voiceEngine.startListening(continuous = false)
+                                    viewModel.voiceEngine.startListening(
+                                        continuous = false,
+                                        languageTag = viewModel.effectiveLearningLanguage().speechLocaleTag
+                                    )
                                 } else {
                                     micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                 }

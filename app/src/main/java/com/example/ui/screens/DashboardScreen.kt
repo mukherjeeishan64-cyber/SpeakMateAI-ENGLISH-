@@ -54,11 +54,14 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.core.CompactLearningLanguageRow
+import com.example.core.LearningLanguage
 import com.example.data.curriculum.CourseCatalog
 import com.example.data.model.Announcement
 import com.example.data.model.AppConfig
@@ -102,6 +105,8 @@ fun DashboardScreen(
     isOnline: Boolean,
     isAdmin: Boolean = false,
     isPrimaryAdmin: Boolean = false,
+    learningLanguage: LearningLanguage = LearningLanguage.ENGLISH,
+    onSelectLearningLanguage: (LearningLanguage) -> Unit = {},
     onNavigate: (Route) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -122,15 +127,16 @@ fun DashboardScreen(
     val leaderboardOpen = appConfig?.leaderboardEnabled ?: true
     val subscriptionsOpen = appConfig?.subscriptionsEnabled ?: true
 
+    val pausedAdminLabel = stringResource(R.string.dashboard_paused_admin)
     val quickModules = listOf(
-        QuickModuleItem("120+ Course", if (courseOpen) "${completedIds.size}/120 done" else "Paused by Admin", Icons.AutoMirrored.Filled.MenuBook, if (courseOpen) Teal500 else Coral500, Route.Course, "card_course"),
-        QuickModuleItem("Grammar Master", if (grammarOpen) "16 topics + AI" else "Paused by Admin", Icons.Default.Spellcheck, if (grammarOpen) Color(0xFF6366F1) else Coral500, Route.GrammarMaster, "card_grammar"),
-        QuickModuleItem("Vocabulary", if (vocabOpen) "Flashcards & SRS" else "Paused by Admin", Icons.Default.Translate, Coral500, Route.VocabularyBuilder, "card_vocabulary"),
-        QuickModuleItem("Reading Lab", if (readingOpen) "Tap-to-translate" else "Paused by Admin", Icons.Default.Headphones, if (readingOpen) Color(0xFF0EA5E9) else Coral500, Route.ReadingLab, "card_reading"),
-        QuickModuleItem("AI Lesson Gen", if (lessonGenOpen) "Custom lessons" else "Paused by Admin", Icons.Default.AutoAwesome, if (lessonGenOpen) Color(0xFFEC4899) else Coral500, Route.AiLessonGenerator, "card_lesson_gen"),
-        QuickModuleItem("AI Teacher", if (teacherOpen) "Ask anything" else "Paused by Admin", Icons.Default.Psychology, if (teacherOpen) Color(0xFF8B5CF6) else Coral500, Route.AiTeacher, "card_ai_teacher"),
-        QuickModuleItem("Tests & Quiz", if (assessmentsOpen) "Placement & weekly" else "Paused by Admin", Icons.Default.Quiz, if (assessmentsOpen) Color(0xFF10B981) else Coral500, Route.Assessments, "card_assessments"),
-        QuickModuleItem("Progress & XP", if (leaderboardOpen) "Badges & rank" else "Personal stats", Icons.Default.EmojiEvents, Gold500, Route.ProgressGamification, "card_progress")
+        QuickModuleItem(stringResource(R.string.module_course_title), if (courseOpen) stringResource(R.string.module_course_done, completedIds.size) else pausedAdminLabel, Icons.AutoMirrored.Filled.MenuBook, if (courseOpen) Teal500 else Coral500, Route.Course, "card_course"),
+        QuickModuleItem(stringResource(R.string.module_grammar_title), if (grammarOpen) stringResource(R.string.module_grammar_sub) else pausedAdminLabel, Icons.Default.Spellcheck, if (grammarOpen) Color(0xFF6366F1) else Coral500, Route.GrammarMaster, "card_grammar"),
+        QuickModuleItem(stringResource(R.string.module_vocab_title), if (vocabOpen) stringResource(R.string.module_vocab_sub) else pausedAdminLabel, Icons.Default.Translate, Coral500, Route.VocabularyBuilder, "card_vocabulary"),
+        QuickModuleItem(stringResource(R.string.module_reading_title), if (readingOpen) stringResource(R.string.module_reading_sub) else pausedAdminLabel, Icons.Default.Headphones, if (readingOpen) Color(0xFF0EA5E9) else Coral500, Route.ReadingLab, "card_reading"),
+        QuickModuleItem(stringResource(R.string.module_lesson_gen_title), if (lessonGenOpen) stringResource(R.string.module_lesson_gen_sub) else pausedAdminLabel, Icons.Default.AutoAwesome, if (lessonGenOpen) Color(0xFFEC4899) else Coral500, Route.AiLessonGenerator, "card_lesson_gen"),
+        QuickModuleItem(stringResource(R.string.module_ai_teacher_title), if (teacherOpen) stringResource(R.string.module_ai_teacher_sub) else pausedAdminLabel, Icons.Default.Psychology, if (teacherOpen) Color(0xFF8B5CF6) else Coral500, Route.AiTeacher, "card_ai_teacher"),
+        QuickModuleItem(stringResource(R.string.module_tests_title), if (assessmentsOpen) stringResource(R.string.module_tests_sub) else pausedAdminLabel, Icons.Default.Quiz, if (assessmentsOpen) Color(0xFF10B981) else Coral500, Route.Assessments, "card_assessments"),
+        QuickModuleItem(stringResource(R.string.module_progress_title), if (leaderboardOpen) stringResource(R.string.module_progress_sub_lb) else stringResource(R.string.module_progress_sub_personal), Icons.Default.EmojiEvents, Gold500, Route.ProgressGamification, "card_progress")
     )
 
     Column(modifier = modifier.fillMaxSize()) {
@@ -160,7 +166,7 @@ fun DashboardScreen(
                             )
                             Spacer(Modifier.width(12.dp))
                             Text(
-                                "Offline mode: downloaded lessons & built-in exercises remain available.",
+                                stringResource(R.string.dashboard_offline_banner),
                                 style = MaterialTheme.typography.bodyMedium
                             )
                         }
@@ -212,13 +218,13 @@ fun DashboardScreen(
                         Spacer(Modifier.width(12.dp))
                         Column {
                             Text(
-                                text = "Welcome back, ${activeProfile.username}",
+                                text = stringResource(R.string.dashboard_welcome_back, activeProfile.username),
                                 style = MaterialTheme.typography.titleLarge,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "CEFR ${activeProfile.cefrLevel} • Goal ${activeProfile.dailyGoalMinutes}m/day",
+                                text = stringResource(R.string.dashboard_level_goal, activeProfile.cefrLevel, activeProfile.dailyGoalMinutes.toInt()),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -228,7 +234,7 @@ fun DashboardScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (isAdmin) {
                             ClayPillBadge(
-                                text = if (isPrimaryAdmin) "Admin" else "Staff",
+                                text = if (isPrimaryAdmin) stringResource(R.string.badge_admin) else stringResource(R.string.badge_staff),
                                 accentColor = Teal400,
                                 icon = Icons.Default.AdminPanelSettings,
                                 containerColor = Sapphire900,
@@ -245,6 +251,43 @@ fun DashboardScreen(
                             text = "${activeProfile.xp} XP",
                             accentColor = Teal500,
                             icon = Icons.Default.Bolt
+                        )
+                    }
+                }
+            }
+
+            item {
+                ClayCard(
+                    cornerRadius = 22.dp,
+                    shadowElevation = 6.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.learning_language_section_title),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = if (learningLanguage == LearningLanguage.HINDI) {
+                                    stringResource(R.string.learning_mode_hindi_badge)
+                                } else {
+                                    stringResource(R.string.learning_mode_english_badge)
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Teal500
+                            )
+                        }
+                        CompactLearningLanguageRow(
+                            selectedLearningLanguage = learningLanguage,
+                            onSelectLearningLanguage = onSelectLearningLanguage
                         )
                     }
                 }

@@ -13,6 +13,7 @@ export const DEFAULT_ALLOWED_ORIGINS = Object.freeze([
 export const DEFAULT_FAST_MODEL = "gemini-3.5-flash-lite";
 export const DEFAULT_DEEP_MODEL = "gemini-4-hydrogen";
 export const DEFAULT_TTS_MODEL = "gemini-3.8-flash-tts";
+export const DEFAULT_TTS_FALLBACK_MODEL = "gemini-3.8-flash-lite-tts";
 
 export function isStagingContext(env = {}) {
   return String(env?.APP_ENV || "").trim().toLowerCase() === "staging";
@@ -189,7 +190,8 @@ export function getModels(env = {}) {
   return {
     fast: String(env?.GEMINI_FAST_MODEL || "").trim() || DEFAULT_FAST_MODEL,
     deep: String(env?.GEMINI_DEEP_MODEL || "").trim() || DEFAULT_DEEP_MODEL,
-    tts: String(env?.GEMINI_TTS_MODEL || "").trim() || DEFAULT_TTS_MODEL
+    tts: String(env?.GEMINI_TTS_MODEL || "").trim() || DEFAULT_TTS_MODEL,
+    ttsFallback: String(env?.GEMINI_TTS_FALLBACK_MODEL || "").trim() || DEFAULT_TTS_FALLBACK_MODEL
   };
 }
 

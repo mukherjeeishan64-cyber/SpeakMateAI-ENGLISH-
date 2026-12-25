@@ -29,7 +29,9 @@ data class LocalAppPrefs(
     val dailyAiUsedDate: String = "",
     val dailyAiUsedCount: Int = 0,
     val dailyLessonGenUsedCount: Int = 0,
-    val rewardedBonusAiCredits: Int = 0
+    val rewardedBonusAiCredits: Int = 0,
+    val appLanguage: String = "en",
+    val learningLanguage: String = "en"
 )
 
 class LocalPrefsDataStore(context: Context) {
@@ -54,6 +56,8 @@ class LocalPrefsDataStore(context: Context) {
         val DAILY_AI_COUNT = androidx.datastore.preferences.core.intPreferencesKey("daily_ai_count")
         val DAILY_GEN_COUNT = androidx.datastore.preferences.core.intPreferencesKey("daily_gen_count")
         val BONUS_CREDITS = androidx.datastore.preferences.core.intPreferencesKey("bonus_credits")
+        val APP_LANGUAGE = stringPreferencesKey("app_language")
+        val LEARNING_LANGUAGE = stringPreferencesKey("learning_language")
     }
 
     val prefsFlow: Flow<LocalAppPrefs> = appContext.dataStore.data.map { prefs ->
@@ -75,7 +79,9 @@ class LocalPrefsDataStore(context: Context) {
             dailyAiUsedDate = prefs[Keys.DAILY_AI_DATE] ?: "",
             dailyAiUsedCount = prefs[Keys.DAILY_AI_COUNT] ?: 0,
             dailyLessonGenUsedCount = prefs[Keys.DAILY_GEN_COUNT] ?: 0,
-            rewardedBonusAiCredits = prefs[Keys.BONUS_CREDITS] ?: 0
+            rewardedBonusAiCredits = prefs[Keys.BONUS_CREDITS] ?: 0,
+            appLanguage = prefs[Keys.APP_LANGUAGE] ?: "",
+            learningLanguage = prefs[Keys.LEARNING_LANGUAGE] ?: "en"
         )
     }
 
@@ -155,6 +161,21 @@ class LocalPrefsDataStore(context: Context) {
     suspend fun grantRewardedBonusCredits(amount: Int) {
         appContext.dataStore.edit { prefs ->
             prefs[Keys.BONUS_CREDITS] = (prefs[Keys.BONUS_CREDITS] ?: 0) + amount
+        }
+    }
+
+    suspend fun setAppLanguage(languageCode: String) {
+        val normalized = com.example.core.AppLanguage.fromCode(languageCode)
+        com.example.core.AppLocaleHelper.saveLanguage(appContext, normalized)
+        appContext.dataStore.edit { prefs ->
+            prefs[Keys.APP_LANGUAGE] = normalized.code
+        }
+    }
+
+    suspend fun setLearningLanguage(languageCode: String) {
+        val normalized = com.example.core.LearningLanguage.fromCode(languageCode)
+        appContext.dataStore.edit { prefs ->
+            prefs[Keys.LEARNING_LANGUAGE] = normalized.code
         }
     }
 }

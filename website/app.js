@@ -1,5 +1,13 @@
 import { DEFAULT_SITE_DATA } from "./default-data.js";
 import { initAdminModule, loadLiveSiteConfig } from "./admin.js";
+import {
+  LANG_LABELS,
+  detectInitialLanguage,
+  getLocalePack,
+  normalizeLang,
+  saveLanguage,
+  t
+} from "./i18n.js";
 
 /**
  * Safely validates external and relative URLs, blocking javascript:/data:/vbscript:.
@@ -69,9 +77,52 @@ function createFeatureSvg(iconKey) {
 let siteData = structuredClone(DEFAULT_SITE_DATA);
 let activePolicyTab = "privacy";
 let lightboxIndex = 0;
+let activeLang = "en";
 
 export function getCurrentSiteData() {
   return siteData;
+}
+
+export function getActiveLanguage() {
+  return activeLang;
+}
+
+function applyStaticTranslations(lang) {
+  const normalized = normalizeLang(lang);
+  document.documentElement.lang = normalized;
+
+  const metaDesc = document.querySelector('meta[name="description"]');
+  if (metaDesc) {
+    metaDesc.setAttribute("content", t(normalized, "metaDescription"));
+  }
+
+  document.querySelectorAll("[data-i18n]").forEach((node) => {
+    const key = node.dataset.i18n;
+    if (key) node.textContent = t(normalized, key);
+  });
+
+  document.querySelectorAll("[data-lang-btn]").forEach((btn) => {
+    const code = btn.dataset.langBtn;
+    const isActive = code === normalized;
+    btn.classList.toggle("active", isActive);
+    btn.setAttribute("aria-pressed", String(isActive));
+    if (LANG_LABELS[code]?.aria) {
+      btn.setAttribute("aria-label", LANG_LABELS[code].aria);
+    }
+  });
+
+  document.getElementById("theme-toggle")?.setAttribute("title", t(normalized, "toggleThemeTitle"));
+  document.getElementById("open-admin-btn")?.setAttribute("title", t(normalized, "openAdminTitle"));
+  document.getElementById("menu-toggle")?.setAttribute("aria-label", t(normalized, "openMenuLabel"));
+  document.getElementById("lightbox-close")?.setAttribute("aria-label", t(normalized, "lightboxCloseLabel"));
+  document.getElementById("gallery-prev")?.setAttribute("aria-label", t(normalized, "galleryPrevLabel"));
+  document.getElementById("gallery-next")?.setAttribute("aria-label", t(normalized, "galleryNextLabel"));
+}
+
+export function setSiteLanguage(lang) {
+  activeLang = saveLanguage(lang);
+  applyStaticTranslations(activeLang);
+  renderSite(siteData);
 }
 
 export function showToast(message, type = "info") {
@@ -119,7 +170,50 @@ export function renderSite(data) {
   };
 
   const d = siteData;
-  document.title = `${d.appName} — Official Android App Download (v${d.versionName})`;
+  const pack = getLocalePack(activeLang);
+  const localizedOverride = d.i18n?.[activeLang] || {};
+  const useLocalizedDefaults = activeLang !== "en";
+
+  const displayTagline =
+    localizedOverride.tagline || (useLocalizedDefaults ? pack.heroTagline : d.tagline);
+  const displayDesc =
+    localizedOverride.shortDescription || (useLocalizedDefaults ? pack.heroDesc : d.shortDescription);
+  const displayCategory =
+    localizedOverride.category || (useLocalizedDefaults ? pack.heroCategoryDefault : d.category);
+  const displayWhatsNew =
+    Array.isArray(localizedOverride.whatsNew) && localizedOverride.whatsNew.length
+      ? localizedOverride.whatsNew
+      : useLocalizedDefaults
+        ? pack.whatsNew
+        : d.whatsNew;
+  const displayFeatures =
+    Array.isArray(localizedOverride.features) && localizedOverride.features.length
+      ? localizedOverride.features
+      : useLocalizedDefaults
+        ? pack.features
+        : d.features;
+  const displayFaqs =
+    Array.isArray(localizedOverride.faqs) && localizedOverride.faqs.length
+      ? localizedOverride.faqs
+      : useLocalizedDefaults
+        ? pack.faqs
+        : d.faqs;
+  const displayOverview =
+    localizedOverride.aboutOverview || (useLocalizedDefaults ? pack.aboutOverview : d.aboutOverview);
+  const displayMission =
+    localizedOverride.aboutMission || (useLocalizedDefaults ? pack.aboutMission : d.aboutMission);
+  const displayBenefits =
+    Array.isArray(localizedOverride.aboutBenefits) && localizedOverride.aboutBenefits.length
+      ? localizedOverride.aboutBenefits
+      : useLocalizedDefaults
+        ? pack.aboutBenefits
+        : d.aboutBenefits;
+
+  applyStaticTranslations(activeLang);
+  document.title = t(activeLang, "metaTitle", {
+    appName: d.appName,
+    version: d.versionName
+  });
 
   // Logos & Branding
   setLogo("nav-logo", d.logoUrl, d.appName);
@@ -129,10 +223,10 @@ export function renderSite(data) {
 
   setText("nav-brand-name", d.appName);
   setText("hero-app-name", d.appName);
-  setText("hero-tagline", d.tagline);
-  setText("hero-description", d.shortDescription);
+  setText("hero-tagline", displayTagline);
+  setText("hero-description", displayDesc);
   setText("hero-version-pill", `v${d.versionName}`);
-  setText("hero-category-pill", d.category);
+  setText("hero-category-pill", displayCategory);
 
   setText("meta-version", `v${d.versionName}`);
   setText("meta-size", d.fileSize);
@@ -152,7 +246,7 @@ export function renderSite(data) {
   if (checksumEl) {
     checksumEl.textContent = d.sha256Checksum?.trim()
       ? d.sha256Checksum.trim()
-      : "Not published yet — will appear automatically once the administrator uploads the verified APK.";
+      : t(activeLang, "dlChecksumEmpty");
   }
 
   const validApkUrl = sanitizeUrl(d.apkDownloadUrl, { allowRelative: false, requireHttpsForDownload: true });
@@ -164,10 +258,13 @@ export function renderSite(data) {
     if (validApkUrl) {
       statusBanner.classList.add("ready");
       statusIcon.textContent = "✅";
-      statusText.textContent = `Verified HTTPS release ready: v${d.versionName} (${d.fileSize}). Tap Download Latest APK to begin.`;
+      statusText.textContent = t(activeLang, "dlStatusReady", {
+        version: d.versionName,
+        size: d.fileSize
+      });
     } else {
       statusIcon.textContent = "ℹ️";
-      statusText.textContent = "APK download URL is not yet configured. Sign in to the Admin Dashboard to upload the real APK or enter its verified HTTPS link.";
+      statusText.textContent = t(activeLang, "dlStatusMissing");
     }
   }
 
@@ -175,7 +272,7 @@ export function renderSite(data) {
   const wnList = document.getElementById("whats-new-list");
   if (wnList) {
     wnList.replaceChildren();
-    d.whatsNew.filter((x) => String(x).trim()).forEach((item) => {
+    displayWhatsNew.filter((x) => String(x).trim()).forEach((item) => {
       wnList.appendChild(el("li", "", item));
     });
   }
@@ -198,7 +295,7 @@ export function renderSite(data) {
   const featuresGrid = document.getElementById("features-grid");
   if (featuresGrid) {
     featuresGrid.replaceChildren();
-    d.features.forEach((f) => {
+    displayFeatures.forEach((f) => {
       const card = el("article", "feature-card glass");
       const iconWrap = el("div", "feature-icon");
       iconWrap.appendChild(createFeatureSvg(f.icon));
@@ -211,12 +308,12 @@ export function renderSite(data) {
   renderScreenshots(d.screenshots);
 
   // About
-  setText("about-overview", d.aboutOverview);
-  setText("about-mission", d.aboutMission);
+  setText("about-overview", displayOverview);
+  setText("about-mission", displayMission);
   const benefitsList = document.getElementById("about-benefits");
   if (benefitsList) {
     benefitsList.replaceChildren();
-    d.aboutBenefits.forEach((b, idx) => {
+    displayBenefits.forEach((b, idx) => {
       const li = el("li");
       li.append(el("span", "benefit-dot", String(idx + 1)), el("span", "", b));
       benefitsList.appendChild(li);
@@ -224,7 +321,7 @@ export function renderSite(data) {
   }
 
   // FAQs
-  renderFaqs(d.faqs);
+  renderFaqs(displayFaqs);
 
   // Trust Panel
   renderPolicyTab(activePolicyTab);
@@ -239,8 +336,13 @@ export function renderSite(data) {
     emailLink.href = `mailto:${safeEmail}`;
   }
   const year = new Date().getFullYear();
-  setText("footer-copyright", `© ${year} ${d.copyrightHolder || d.appName}. All rights reserved.`);
-  setText("footer-official-label", `Official Website • ${d.websiteBrand || d.appName}`);
+  setText("footer-copyright", t(activeLang, "footerCopyright", {
+    year,
+    holder: d.copyrightHolder || d.appName
+  }));
+  setText("footer-official-label", t(activeLang, "footerOfficial", {
+    brand: d.websiteBrand || d.appName
+  }));
 }
 
 function renderScreenshots(shots) {
@@ -252,7 +354,7 @@ function renderScreenshots(shots) {
   dots.replaceChildren();
 
   if (!shots.length) {
-    const empty = el("div", "glass", "No screenshots added yet. Administrators can upload live app screenshots from the Admin Dashboard.");
+    const empty = el("div", "glass", t(activeLang, "shotsEmpty"));
     empty.style.padding = "24px";
     empty.style.borderRadius = "18px";
     empty.style.color = "var(--text-muted)";
@@ -270,14 +372,18 @@ function renderScreenshots(shots) {
     const media = el("div", "shot-media");
     const img = el("img");
     img.src = safeImg;
-    img.alt = shot.title || `App screenshot ${index + 1}`;
+    img.alt = shot.title || t(activeLang, "shotScreenTag", { num: index + 1 });
     img.loading = "lazy";
 
     const overlay = el("div", "shot-overlay");
-    overlay.append(el("span", "shot-tag", `Screen ${index + 1}`));
+    overlay.append(el("span", "shot-tag", t(activeLang, "shotScreenTag", { num: index + 1 })));
     media.append(img, overlay);
 
-    card.append(media, el("h4", "", shot.title || `Screen ${index + 1}`), el("p", "", shot.caption || ""));
+    card.append(
+      media,
+      el("h4", "", shot.title || t(activeLang, "shotScreenTag", { num: index + 1 })),
+      el("p", "", shot.caption || "")
+    );
 
     const openPreview = () => openLightbox(index);
     card.addEventListener("click", openPreview);
@@ -380,40 +486,42 @@ function renderPolicyTab(tabKey) {
   panel.replaceChildren();
 
   const safeEmail = sanitizeEmail(siteData.supportEmail) || "ishanmukherjee60@gmail.com";
+  const pack = getLocalePack(activeLang);
+  const localizedLegal = (activeLang !== "en" && pack.legal) ? pack.legal : null;
 
   if (tabKey === "privacy") {
     panel.append(
-      el("h3", "", "Privacy Policy"),
-      el("p", "", siteData.legal.privacyPolicy)
+      el("h3", "", t(activeLang, "tabPrivacy")),
+      el("p", "", localizedLegal?.privacyPolicy || siteData.legal.privacyPolicy)
     );
   } else if (tabKey === "terms") {
     panel.append(
-      el("h3", "", "Terms & Conditions"),
-      el("p", "", siteData.legal.termsConditions)
+      el("h3", "", t(activeLang, "tabTerms")),
+      el("p", "", localizedLegal?.termsConditions || siteData.legal.termsConditions)
     );
   } else if (tabKey === "refund") {
     panel.append(
-      el("h3", "", "Refund & Cancellation Policy"),
-      el("p", "", siteData.legal.refundPolicy)
+      el("h3", "", t(activeLang, "tabRefund")),
+      el("p", "", localizedLegal?.refundPolicy || siteData.legal.refundPolicy)
     );
   } else {
     panel.append(
-      el("h3", "", "Contact & Official Support"),
-      el("p", "", `Need help installing ${siteData.appName}, reporting an issue, or requesting account/data support? Reach out directly using our official developer contact details below.`)
+      el("h3", "", t(activeLang, "contactTitle")),
+      el("p", "", t(activeLang, "contactBody", { appName: siteData.appName }))
     );
     const grid = el("div", "support-cards");
 
     const emailCard = el("div", "support-card");
-    emailCard.appendChild(el("span", "", "Support Email"));
+    emailCard.appendChild(el("span", "", t(activeLang, "contactEmailLabel")));
     const mailA = el("a", "", safeEmail);
     mailA.href = `mailto:${safeEmail}`;
     emailCard.appendChild(mailA);
 
     const pkgCard = el("div", "support-card");
-    pkgCard.append(el("span", "", "Official Package ID"), el("strong", "", siteData.packageName));
+    pkgCard.append(el("span", "", t(activeLang, "contactPackageLabel")), el("strong", "", siteData.packageName));
 
     const devCard = el("div", "support-card");
-    devCard.append(el("span", "", "Developer"), el("strong", "", siteData.developerName || siteData.appName));
+    devCard.append(el("span", "", t(activeLang, "contactDeveloperLabel")), el("strong", "", siteData.developerName || siteData.appName));
 
     grid.append(emailCard, pkgCard, devCard);
     panel.appendChild(grid);
@@ -436,10 +544,7 @@ async function triggerRealApkDownload() {
 
   if (!url) {
     document.getElementById("download")?.scrollIntoView({ behavior: "smooth" });
-    showToast(
-      "No verified APK download URL has been published yet. Please configure it in the Admin Dashboard.",
-      "error"
-    );
+    showToast(t(activeLang, "toastNoUrl"), "error");
     return;
   }
 
@@ -449,7 +554,7 @@ async function triggerRealApkDownload() {
     wrap.classList.add("visible");
     bar.classList.add("indeterminate");
     bar.style.width = "40%";
-    label.textContent = "Connecting to verified download host...";
+    label.textContent = t(activeLang, "dlProgressConnect");
     pct.textContent = "—";
   }
 
@@ -475,9 +580,14 @@ async function triggerRealApkDownload() {
         const percent = Math.min(100, Math.round((received / totalBytes) * 100));
         bar.style.width = `${percent}%`;
         pct.textContent = `${percent}%`;
-        label.textContent = `Downloading ${(received / 1048576).toFixed(1)} / ${(totalBytes / 1048576).toFixed(1)} MB`;
+        label.textContent = t(activeLang, "dlProgressChunk", {
+          received: (received / 1048576).toFixed(1),
+          total: (totalBytes / 1048576).toFixed(1)
+        });
       } else if (label) {
-        label.textContent = `Downloading ${(received / 1048576).toFixed(1)} MB...`;
+        label.textContent = t(activeLang, "dlProgressStream", {
+          received: (received / 1048576).toFixed(1)
+        });
       }
     }
 
@@ -494,9 +604,9 @@ async function triggerRealApkDownload() {
     if (bar && pct && label) {
       bar.style.width = "100%";
       pct.textContent = "100%";
-      label.textContent = `Saved ${fileName}`;
+      label.textContent = t(activeLang, "dlProgressSaved", { fileName });
     }
-    showToast(`Download completed: ${fileName}. Tap the file on Android to install.`, "success");
+    showToast(t(activeLang, "toastDownloadDone", { fileName }), "success");
   } catch {
     // Fallback to direct browser download when host blocks CORS streaming
     const a = document.createElement("a");
@@ -511,10 +621,10 @@ async function triggerRealApkDownload() {
     if (wrap && bar && label && pct) {
       bar.classList.remove("indeterminate");
       bar.style.width = "0%";
-      pct.textContent = "Browser";
-      label.textContent = "Opened verified APK link in your browser download manager.";
+      pct.textContent = t(activeLang, "dlProgressBrowserBadge");
+      label.textContent = t(activeLang, "dlProgressBrowserLabel");
     }
-    showToast("Download handed off to your browser. Check your Downloads notification for progress.", "info");
+    showToast(t(activeLang, "toastDownloadHandoff"), "info");
   }
 }
 
@@ -590,9 +700,18 @@ function registerServiceWorker() {
 }
 
 async function bootstrap() {
+  activeLang = detectInitialLanguage();
   initTheme();
   initNavigationAndAnimations();
   renderSite(DEFAULT_SITE_DATA);
+
+  // Language switchers (desktop navbar + mobile drawer)
+  document.querySelectorAll("[data-lang-btn]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const code = btn.dataset.langBtn;
+      if (code) setSiteLanguage(code);
+    });
+  });
 
   // Download CTA buttons
   document.getElementById("hero-download-btn")?.addEventListener("click", triggerRealApkDownload);

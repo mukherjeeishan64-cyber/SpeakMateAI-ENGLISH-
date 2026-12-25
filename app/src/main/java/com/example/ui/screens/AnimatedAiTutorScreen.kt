@@ -1014,7 +1014,8 @@ private fun AnimatedTutorBubble(
                         listOf(
                             AnimatedTutorLanguageMode.ENGLISH_ONLY,
                             AnimatedTutorLanguageMode.BENGALI_BRIDGE,
-                            AnimatedTutorLanguageMode.LEARN_BENGALI
+                            AnimatedTutorLanguageMode.LEARN_BENGALI,
+                            AnimatedTutorLanguageMode.LEARN_HINDI
                         ).forEach { mode ->
                             val picked = selectedLanguage == mode
                             Surface(

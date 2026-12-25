@@ -55,8 +55,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.AppLanguage
+import com.example.core.CompactLearningLanguageRow
+import com.example.core.LearningLanguage
 import com.example.data.curriculum.CourseCatalog
 import com.example.data.curriculum.CurriculumLesson
+import com.example.data.curriculum.HindiLearningCatalog
 import com.example.data.model.CustomLesson
 import com.example.data.model.LessonProgress
 import com.example.data.model.UserProfile
@@ -93,12 +97,20 @@ fun CourseScreen(
     var selectedCategory by remember { mutableStateOf("All") }
     var showOfflineOnly by remember { mutableStateOf(false) }
 
+    val prefs by viewModel.localPrefs.collectAsStateWithLifecycle()
+    val learningLanguage = LearningLanguage.fromCode(prefs.learningLanguage)
+    val isHindiMode = learningLanguage == LearningLanguage.HINDI
+    val sourceLessons = if (isHindiMode) HindiLearningCatalog.lessons else CourseCatalog.allLessons
+    val sourceCategories = if (isHindiMode) HindiLearningCatalog.categories else CourseCatalog.categories
+    val totalCoreLessons = sourceLessons.size
+    val completedCoreCount = sourceLessons.count { it.id in completedIds }
+
     val customPublished = (customLessonsState as? UiState.Success<List<CustomLesson>>)?.data
         .orEmpty()
         .filter { it.published }
 
-    val filteredLessons = remember(selectedCategory, showOfflineOnly, offlineIds) {
-        CourseCatalog.allLessons.filter { lesson ->
+    val filteredLessons = remember(selectedCategory, showOfflineOnly, offlineIds, learningLanguage) {
+        sourceLessons.filter { lesson ->
             val catMatch = selectedCategory == "All" || lesson.category == selectedCategory
             val offlineMatch = !showOfflineOnly || lesson.id in offlineIds
             catMatch && offlineMatch
@@ -111,23 +123,42 @@ fun CourseScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            Text("Complete English Course (120 Lessons)", style = MaterialTheme.typography.headlineMedium)
+            CompactLearningLanguageRow(
+                selectedLearningLanguage = learningLanguage,
+                onSelectLearningLanguage = { lang ->
+                    viewModel.setLearningLanguage(lang)
+                    selectedCategory = "All"
+                }
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                if (isHindiMode) {
+                    "Complete Hindi Course ($totalCoreLessons Lessons)"
+                } else {
+                    "Complete English Course (120 Lessons)"
+                },
+                style = MaterialTheme.typography.headlineMedium
+            )
             Spacer(Modifier.height(4.dp))
             Text(
-                "A1 to C2 structured curriculum with progressive unlocking and offline study downloads.",
+                if (isHindiMode) {
+                    "A1 to C1 Hindi curriculum (Devanagari + Roman) with explanations in your chosen app language."
+                } else {
+                    "A1 to C2 structured curriculum with progressive unlocking and offline study downloads."
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(Modifier.height(10.dp))
             LinearProgressIndicator(
-                progress = { (completedIds.size / 120f).coerceIn(0f, 1f) },
+                progress = { (completedCoreCount.toFloat() / totalCoreLessons.coerceAtLeast(1)).coerceIn(0f, 1f) },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(8.dp)
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                "${completedIds.size} of 120 core lessons completed • ${offlineIds.size} saved offline",
+                "$completedCoreCount of $totalCoreLessons core lessons completed • ${offlineIds.size} saved offline",
                 style = MaterialTheme.typography.labelMedium,
                 color = Teal500
             )
@@ -144,12 +175,12 @@ fun CourseScreen(
                 }
                 item {
                     ClayChip(
-                        label = "All (120)",
+                        label = "All ($totalCoreLessons)",
                         selected = selectedCategory == "All",
                         onClick = { selectedCategory = "All" }
                     )
                 }
-                items(CourseCatalog.categories) { cat ->
+                items(sourceCategories) { cat ->
                     ClayChip(
                         label = cat,
                         selected = selectedCategory == cat,
@@ -196,7 +227,7 @@ fun CourseScreen(
         } else {
             items(filteredLessons, key = { it.id }) { lesson ->
                 val isCompleted = lesson.id in completedIds
-                val unlocked = CourseCatalog.isLessonUnlocked(lesson, completedIds, isPremium)
+                val unlocked = if (isHindiMode) true else CourseCatalog.isLessonUnlocked(lesson, completedIds, isPremium)
                 val isDownloaded = lesson.id in offlineIds
                 val bestScore = scoreMap[lesson.id]
 
@@ -299,9 +330,17 @@ fun LessonDetailScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val lesson = remember(lessonId) {
-        CourseCatalog.allLessons.firstOrNull { it.id == lessonId } ?: CourseCatalog.allLessons.first()
+    val prefs by viewModel.localPrefs.collectAsStateWithLifecycle()
+    val appLanguage = remember(prefs.appLanguage) {
+        if (prefs.appLanguage.isNotBlank()) AppLanguage.fromCode(prefs.appLanguage) else viewModel.effectiveAppLanguage()
     }
+    val lesson = remember(lessonId) {
+        HindiLearningCatalog.lessons.firstOrNull { it.id == lessonId }
+            ?: CourseCatalog.allLessons.firstOrNull { it.id == lessonId }
+            ?: CourseCatalog.allLessons.first()
+    }
+    val hindiNote = remember(lessonId) { HindiLearningCatalog.noteForLesson(lessonId) }
+    val speechLocaleTag = if (hindiNote != null) LearningLanguage.HINDI.speechLocaleTag else LearningLanguage.ENGLISH.speechLocaleTag
     val offlineIds by viewModel.offlineLessonIds.collectAsStateWithLifecycle()
     val isDownloaded = lesson.id in offlineIds
 
@@ -318,7 +357,7 @@ fun LessonDetailScreen(
     ) { granted ->
         if (granted) {
             speakingDone = true
-            viewModel.voiceEngine.startListening(continuous = false)
+            viewModel.voiceEngine.startListening(continuous = false, languageTag = speechLocaleTag)
         }
     }
 
@@ -370,7 +409,18 @@ fun LessonDetailScreen(
             ) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Lesson Explanation", style = MaterialTheme.typography.titleMedium, color = Sapphire950)
-                    Text(lesson.explanation, style = MaterialTheme.typography.bodyLarge, color = Sapphire950)
+                    Text(
+                        hindiNote?.explanationFor(appLanguage) ?: lesson.explanation,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = Sapphire950
+                    )
+                    if (hindiNote != null) {
+                        Text(
+                            "Pronunciation: ${hindiNote.pronunciationGuide}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Teal500
+                        )
+                    }
                     Spacer(Modifier.height(4.dp))
                     Text("বাংলা নোট: ${lesson.bengaliNote}", style = MaterialTheme.typography.bodyMedium, color = Teal500)
                 }
@@ -504,7 +554,7 @@ fun LessonDetailScreen(
                                 ) == PackageManager.PERMISSION_GRANTED
                                 if (granted) {
                                     speakingDone = true
-                                    viewModel.voiceEngine.startListening(continuous = false)
+                                    viewModel.voiceEngine.startListening(continuous = false, languageTag = speechLocaleTag)
                                 } else {
                                     micLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                 }

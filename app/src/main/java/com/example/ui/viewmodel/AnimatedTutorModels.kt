@@ -35,7 +35,8 @@ enum class AnimatedTutorLanguageMode(
     ENGLISH_ONLY("English", "🇬🇧", "English", "English-to-English immersion"),
     BENGALI_BRIDGE("বাংলা + EN", "🇧🇩", "Bengali", "English with বাংলা coaching & replies"),
     LEARN_BENGALI("Learn বাংলা", "🇧🇩", "Bengali", "Learn Bengali language & daily replies"),
-    HINDI_BRIDGE("हिन्दी", "🇮🇳", "Hindi", "English + हिन्दी coaching"),
+    LEARN_HINDI("Learn हिन्दी", "🇮🇳", "Hindi", "Learn Hindi with explanations in your language"),
+    HINDI_BRIDGE("हिन्दी + EN", "🇮🇳", "Hindi", "English + हिन्दी coaching"),
     SPANISH_BRIDGE("Español", "🇪🇸", "Spanish", "English + Español coaching"),
     ARABIC_BRIDGE("العربية", "🇸🇦", "Arabic", "English + العربية coaching"),
     FRENCH_BRIDGE("Français", "🇫🇷", "French", "English + Français coaching")

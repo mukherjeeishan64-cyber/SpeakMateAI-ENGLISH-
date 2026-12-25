@@ -39,39 +39,50 @@ private const val TAG = "VoiceEngine"
 private const val DEFAULT_PCM_SAMPLE_RATE = 24000
 private val SAMPLE_RATE_REGEX = Regex("rate=(\\d+)", RegexOption.IGNORE_CASE)
 
+internal enum class SpeechScript {
+    LATIN,
+    BENGALI,
+    DEVANAGARI
+}
+
 internal fun containsBengaliScript(text: String): Boolean =
     text.any { ch -> ch in '\u0980'..'\u09FF' }
 
-internal fun splitBilingualSpeechSegments(text: String): List<Pair<String, Boolean>> {
+internal fun containsDevanagariScript(text: String): Boolean =
+    text.any { ch -> ch in '\u0900'..'\u097F' }
+
+internal fun splitMultilingualSpeechSegments(text: String): List<Pair<String, SpeechScript>> {
     if (text.isBlank()) return emptyList()
-    val segments = mutableListOf<Pair<String, Boolean>>()
+    val segments = mutableListOf<Pair<String, SpeechScript>>()
     val current = StringBuilder()
-    var currentIsBengali: Boolean? = null
+    var currentScript: SpeechScript? = null
 
     fun flush() {
         val part = current.toString().trim()
-        if (part.isNotEmpty() && currentIsBengali != null) {
-            segments.add(part to currentIsBengali!!)
+        val script = currentScript
+        if (part.isNotEmpty() && script != null) {
+            segments.add(part to script)
         }
         current.clear()
     }
 
     text.forEach { ch ->
-        val isBnChar = ch in '\u0980'..'\u09FF'
-        val isLatinChar = (ch in 'A'..'Z') || (ch in 'a'..'z')
+        val nextScript = when {
+            ch in '\u0980'..'\u09FF' -> SpeechScript.BENGALI
+            ch in '\u0900'..'\u097F' -> SpeechScript.DEVANAGARI
+            (ch in 'A'..'Z') || (ch in 'a'..'z') -> SpeechScript.LATIN
+            else -> null
+        }
         when {
-            isBnChar -> {
-                if (currentIsBengali == false) flush()
-                currentIsBengali = true
-                current.append(ch)
-            }
-            isLatinChar -> {
-                if (currentIsBengali == true) flush()
-                currentIsBengali = false
+            nextScript != null -> {
+                if (currentScript != null && currentScript != nextScript) {
+                    flush()
+                }
+                currentScript = nextScript
                 current.append(ch)
             }
             else -> {
-                if (currentIsBengali == null) currentIsBengali = false
+                if (currentScript == null) currentScript = SpeechScript.LATIN
                 current.append(ch)
             }
         }
@@ -79,6 +90,9 @@ internal fun splitBilingualSpeechSegments(text: String): List<Pair<String, Boole
     flush()
     return segments
 }
+
+internal fun splitBilingualSpeechSegments(text: String): List<Pair<String, Boolean>> =
+    splitMultilingualSpeechSegments(text).map { (seg, script) -> seg to (script == SpeechScript.BENGALI) }
 
 data class VoiceOption(
     val name: String,
@@ -99,6 +113,8 @@ class VoiceEngine(context: Context) {
     private var defaultEnglishVoice: Voice? = null
     private var defaultBengaliVoice: Voice? = null
     private var bengaliLocaleSupported: Boolean = false
+    private var defaultHindiVoice: Voice? = null
+    private var hindiLocaleSupported: Boolean = false
 
     private var speechRecognizer: SpeechRecognizer? = null
     private var continuousMode = false
@@ -146,6 +162,9 @@ class VoiceEngine(context: Context) {
     val isBengaliTtsAvailable: Boolean
         get() = defaultBengaliVoice != null || bengaliLocaleSupported
 
+    val isHindiTtsAvailable: Boolean
+        get() = defaultHindiVoice != null || hindiLocaleSupported
+
     init {
         initTts()
     }
@@ -175,6 +194,17 @@ class VoiceEngine(context: Context) {
                 val bnBdAvail = tts?.isLanguageAvailable(Locale.forLanguageTag("bn-BD")) ?: TextToSpeech.LANG_NOT_SUPPORTED
                 val bnInAvail = tts?.isLanguageAvailable(Locale.forLanguageTag("bn-IN")) ?: TextToSpeech.LANG_NOT_SUPPORTED
                 bengaliLocaleSupported = bnBdAvail >= TextToSpeech.LANG_AVAILABLE || bnInAvail >= TextToSpeech.LANG_AVAILABLE
+
+                val hindiVoices = allVoices
+                    .filter { it.locale.language == "hi" }
+                    .sortedWith(
+                        compareByDescending<Voice> { it.locale.country.equals("IN", ignoreCase = true) }
+                            .thenByDescending { it.quality }
+                            .thenBy { it.isNetworkConnectionRequired }
+                    )
+                defaultHindiVoice = hindiVoices.firstOrNull()
+                val hiInAvail = tts?.isLanguageAvailable(Locale.forLanguageTag("hi-IN")) ?: TextToSpeech.LANG_NOT_SUPPORTED
+                hindiLocaleSupported = hiInAvail >= TextToSpeech.LANG_AVAILABLE
 
                 // Prefer the highest-quality English voice automatically if none chosen yet
                 defaultEnglishVoice = sortedVoices.firstOrNull()
@@ -250,37 +280,49 @@ class VoiceEngine(context: Context) {
         }
     }
 
-    private fun applyLanguageVoice(useBengali: Boolean) {
+    private fun applyLanguageVoice(script: SpeechScript) {
         val engine = tts ?: return
-        if (useBengali) {
-            val bnVoice = defaultBengaliVoice
-            if (bnVoice != null) {
-                engine.voice = bnVoice
-            } else {
-                val bd = Locale.forLanguageTag("bn-BD")
-                val res = engine.setLanguage(bd)
-                if (res < TextToSpeech.LANG_AVAILABLE) {
-                    engine.setLanguage(Locale.forLanguageTag("bn-IN"))
+        when (script) {
+            SpeechScript.BENGALI -> {
+                val bnVoice = defaultBengaliVoice
+                if (bnVoice != null) {
+                    engine.voice = bnVoice
+                } else {
+                    val bd = Locale.forLanguageTag("bn-BD")
+                    val res = engine.setLanguage(bd)
+                    if (res < TextToSpeech.LANG_AVAILABLE) {
+                        engine.setLanguage(Locale.forLanguageTag("bn-IN"))
+                    }
                 }
             }
-        } else {
-            val enVoice = selectedVoiceName.takeIf { it.isNotBlank() }?.let { name ->
-                engine.voices?.firstOrNull { it.name == name }
-            } ?: defaultEnglishVoice
-            if (enVoice != null) {
-                engine.voice = enVoice
-            } else {
-                engine.language = Locale.US
+            SpeechScript.DEVANAGARI -> {
+                val hiVoice = defaultHindiVoice
+                if (hiVoice != null) {
+                    engine.voice = hiVoice
+                } else {
+                    engine.setLanguage(Locale.forLanguageTag("hi-IN"))
+                }
+            }
+            SpeechScript.LATIN -> {
+                val enVoice = selectedVoiceName.takeIf { it.isNotBlank() }?.let { name ->
+                    engine.voices?.firstOrNull { it.name == name }
+                } ?: defaultEnglishVoice
+                if (enVoice != null) {
+                    engine.voice = enVoice
+                } else {
+                    engine.language = Locale.US
+                }
             }
         }
     }
 
-    fun speak(
+    internal fun speak(
         text: String,
         utteranceId: String = "utt_${System.currentTimeMillis()}",
         pitch: Float = 1.0f,
         rateOverride: Float? = null,
-        preferBengali: Boolean = false
+        preferBengali: Boolean = false,
+        preferredScript: SpeechScript? = null
     ) {
         if (!ttsReady || text.isBlank()) return
         stopAiAudioPlaybackOnly()
@@ -291,14 +333,26 @@ class VoiceEngine(context: Context) {
         tts?.setPitch(pitch.coerceIn(0.75f, 1.35f))
         tts?.setSpeechRate((rateOverride ?: speechRate).coerceIn(0.5f, 2.0f))
 
-        val segments = splitBilingualSpeechSegments(text)
+        val segments = splitMultilingualSpeechSegments(text)
         if (segments.size <= 1) {
-            val useBn = preferBengali || (segments.firstOrNull()?.second == true)
-            applyLanguageVoice(useBn)
+            val detected = segments.firstOrNull()?.second
+            val script = when {
+                detected == SpeechScript.BENGALI || detected == SpeechScript.DEVANAGARI -> detected
+                preferBengali -> SpeechScript.BENGALI
+                preferredScript != null -> preferredScript
+                else -> SpeechScript.LATIN
+            }
+            applyLanguageVoice(script)
             tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
         } else {
-            segments.forEachIndexed { idx, (segmentText, isBn) ->
-                applyLanguageVoice(isBn || preferBengali)
+            segments.forEachIndexed { idx, (segmentText, segScript) ->
+                val resolvedScript = when {
+                    segScript == SpeechScript.BENGALI || segScript == SpeechScript.DEVANAGARI -> segScript
+                    preferBengali -> SpeechScript.BENGALI
+                    preferredScript != null -> preferredScript
+                    else -> SpeechScript.LATIN
+                }
+                applyLanguageVoice(resolvedScript)
                 val queueMode = if (idx == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
                 val segUtteranceId = if (idx == segments.lastIndex) utteranceId else "${utteranceId}_seg_$idx"
                 tts?.speak(segmentText, queueMode, null, segUtteranceId)

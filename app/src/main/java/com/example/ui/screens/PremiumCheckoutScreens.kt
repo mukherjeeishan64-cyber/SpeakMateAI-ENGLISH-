@@ -44,10 +44,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.R
 import com.example.data.model.AppConfig
 import com.example.data.model.PaymentOrder
 import com.example.data.model.PaymentTransaction
@@ -94,6 +96,15 @@ internal fun tierLabel(tier: String): String = when (tier.uppercase()) {
 }
 
 @Composable
+internal fun localizedTierLabel(tier: String): String = when (tier.uppercase()) {
+    "TRIAL_1DAY" -> stringResource(R.string.tier_trial_1day)
+    "PREMIUM_WEEKLY" -> stringResource(R.string.tier_weekly)
+    "PREMIUM_MONTHLY" -> stringResource(R.string.tier_monthly)
+    "PREMIUM_YEARLY" -> stringResource(R.string.tier_yearly)
+    else -> stringResource(R.string.tier_none)
+}
+
+@Composable
 fun FamGatewayPaymentFlowCard(
     flowState: PaymentFlowState,
     onVerifyNow: (String) -> Unit,
@@ -119,13 +130,13 @@ fun FamGatewayPaymentFlowCard(
                 ) {
                     CircularProgressIndicator(color = Gold500)
                     Text(
-                        "Creating UPI Payment Session...",
+                        stringResource(R.string.payment_creating_title),
                         style = MaterialTheme.typography.titleMedium,
                         color = Color.White,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        "Preparing secure QR code for ${flowState.planName}.",
+                        stringResource(R.string.payment_creating_desc, flowState.planName),
                         style = MaterialTheme.typography.bodyMedium,
                         color = Color.White.copy(alpha = 0.8f),
                         textAlign = TextAlign.Center
@@ -165,7 +176,7 @@ fun FamGatewayPaymentFlowCard(
                     ) {
                         Icon(Icons.Default.Bolt, contentDescription = null, tint = Gold500)
                         Text(
-                            "Complete UPI Payment",
+                            stringResource(R.string.payment_complete_title),
                             style = MaterialTheme.typography.titleLarge,
                             color = Color.White,
                             fontWeight = FontWeight.Bold
@@ -180,7 +191,7 @@ fun FamGatewayPaymentFlowCard(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        "Order ID: ${order.orderId}  •  Expires in ${String.format(Locale.US, "%02d:%02d", mm, ss)}",
+                        stringResource(R.string.payment_order_expires, order.orderId, String.format(Locale.US, "%02d:%02d", mm, ss)),
                         style = MaterialTheme.typography.labelMedium,
                         color = Color.White.copy(alpha = 0.8f)
                     )
@@ -206,14 +217,14 @@ fun FamGatewayPaymentFlowCard(
 
                     if (order.upiId.isNotBlank()) {
                         Text(
-                            "Payee UPI: ${order.upiId}",
+                            stringResource(R.string.payment_payee_upi, order.upiId),
                             style = MaterialTheme.typography.bodySmall,
                             color = Color.White.copy(alpha = 0.85f)
                         )
                     }
 
                     Text(
-                        "Auto-checking payment status every 4 seconds. Premium activates ONLY after server verification.",
+                        stringResource(R.string.payment_auto_checking),
                         style = MaterialTheme.typography.bodySmall,
                         color = Color.White.copy(alpha = 0.72f),
                         textAlign = TextAlign.Center
@@ -221,7 +232,7 @@ fun FamGatewayPaymentFlowCard(
 
                     if (order.upiIntent.startsWith("upi://")) {
                         ClayButton(
-                            text = "Open UPI App (${formatInr(payableInr)})",
+                            text = stringResource(R.string.payment_open_upi_btn, formatInr(payableInr)),
                             containerColor = Gold500,
                             contentColor = Sapphire950,
                             onClick = {
@@ -230,7 +241,7 @@ fun FamGatewayPaymentFlowCard(
                                 } catch (_: ActivityNotFoundException) {
                                     Toast.makeText(
                                         context,
-                                        "No UPI app found. Scan the QR code or use Web Checkout.",
+                                        context.getString(R.string.payment_no_upi_app),
                                         Toast.LENGTH_LONG
                                     ).show()
                                 }
@@ -245,26 +256,26 @@ fun FamGatewayPaymentFlowCard(
                                 try {
                                     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(order.checkoutUrl)))
                                 } catch (_: Exception) {
-                                    Toast.makeText(context, "Could not open browser checkout.", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, context.getString(R.string.payment_open_browser_error), Toast.LENGTH_SHORT).show()
                                 }
                             },
                             modifier = Modifier.fillMaxWidth().testTag("open_web_checkout_button")
                         ) {
                             Icon(Icons.Default.WorkspacePremium, contentDescription = null, tint = Color.White)
                             Spacer(Modifier.width(8.dp))
-                            Text("Open Hosted Checkout", color = Color.White)
+                            Text(stringResource(R.string.payment_open_hosted_checkout), color = Color.White)
                         }
                     }
 
                     ClayButton(
-                        text = "I've Paid — Verify Now",
+                        text = stringResource(R.string.payment_verify_now),
                         containerColor = Teal500,
                         onClick = { onVerifyNow(order.orderId) },
                         modifier = Modifier.fillMaxWidth().testTag("verify_payment_now_button")
                     )
 
                     TextButton(onClick = onCancel) {
-                        Text("Cancel Payment", color = Color.White.copy(alpha = 0.78f))
+                        Text(stringResource(R.string.payment_cancel), color = Color.White.copy(alpha = 0.78f))
                     }
                 }
             }
@@ -284,13 +295,13 @@ fun FamGatewayPaymentFlowCard(
                 ) {
                     CircularProgressIndicator(color = Teal500)
                     Text(
-                        "Verifying Payment Securely...",
+                        stringResource(R.string.payment_verifying_title),
                         style = MaterialTheme.typography.titleMedium,
                         color = Color.White,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        "Confirming bank UTR and amount for Order ${flowState.orderId} with our server.",
+                        stringResource(R.string.payment_verifying_desc, flowState.orderId),
                         style = MaterialTheme.typography.bodyMedium,
                         color = Color.White.copy(alpha = 0.8f),
                         textAlign = TextAlign.Center
@@ -313,31 +324,31 @@ fun FamGatewayPaymentFlowCard(
                 ) {
                     ClayIconOrb(
                         icon = Icons.Default.CheckCircle,
-                        contentDescription = "Payment verified",
+                        contentDescription = stringResource(R.string.payment_verified_cd),
                         accentColor = Emerald500,
                         size = 56.dp
                     )
                     Text(
-                        "Payment Verified!",
+                        stringResource(R.string.payment_verified_title),
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        "${tierLabel(flowState.tier)} is now active.",
+                        stringResource(R.string.payment_tier_active, localizedTierLabel(flowState.tier)),
                         style = MaterialTheme.typography.titleMedium,
                         color = Emerald500,
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        "Order ID: ${flowState.orderId}\n" +
-                            (if (flowState.utr.isNotBlank()) "UTR: ${flowState.utr}\n" else "") +
-                            "Valid Until: ${formatDateTime(flowState.expiresAtMs)}",
+                        stringResource(R.string.payment_order_id_line, flowState.orderId) + "\n" +
+                            (if (flowState.utr.isNotBlank()) stringResource(R.string.payment_utr_line, flowState.utr) + "\n" else "") +
+                            stringResource(R.string.payment_valid_until_line, formatDateTime(flowState.expiresAtMs)),
                         style = MaterialTheme.typography.bodyMedium,
                         textAlign = TextAlign.Center
                     )
                     Spacer(Modifier.height(4.dp))
                     ClayButton(
-                        text = "Continue Learning",
+                        text = stringResource(R.string.payment_continue_learning),
                         containerColor = Emerald500,
                         onClick = onDone,
                         modifier = Modifier.fillMaxWidth().testTag("payment_success_done_button")
@@ -360,12 +371,12 @@ fun FamGatewayPaymentFlowCard(
                 ) {
                     Icon(
                         Icons.Default.WarningAmber,
-                        contentDescription = "Payment not completed",
+                        contentDescription = stringResource(R.string.payment_not_completed_title),
                         tint = Coral500,
                         modifier = Modifier.size(44.dp)
                     )
                     Text(
-                        "Payment Not Completed",
+                        stringResource(R.string.payment_not_completed_title),
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold
                     )
@@ -376,17 +387,17 @@ fun FamGatewayPaymentFlowCard(
                     )
                     if (flowState.orderId.isNotBlank()) {
                         ClayButton(
-                            text = "Check Payment Status Again",
+                            text = stringResource(R.string.payment_retry_verify),
                             containerColor = Teal500,
                             onClick = { onVerifyNow(flowState.orderId) },
                             modifier = Modifier.fillMaxWidth().testTag("payment_retry_verify_button")
                         )
                     }
                     TextButton(onClick = onDone) {
-                        Text("Back to Plans")
+                        Text(stringResource(R.string.payment_back_to_plans))
                     }
                     Text(
-                        "Need help? Email ishanmukherjee60@gmail.com with your Order ID.",
+                        stringResource(R.string.payment_help_email),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.8f),
                         textAlign = TextAlign.Center
@@ -438,9 +449,9 @@ fun SubscriptionStatusBannerCard(
                 Column(Modifier.weight(1f)) {
                     Text(
                         when {
-                            isActive -> "Active: ${tierLabel(activeTier)}"
-                            wasTrial -> "One-Day Trial Expired"
-                            else -> "No Active Subscription"
+                            isActive -> stringResource(R.string.sub_active_prefix, localizedTierLabel(activeTier))
+                            wasTrial -> stringResource(R.string.sub_trial_expired)
+                            else -> stringResource(R.string.sub_none_active)
                         },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
@@ -448,27 +459,31 @@ fun SubscriptionStatusBannerCard(
                     Text(
                         when {
                             isActive && activeTier.equals("TRIAL_1DAY", ignoreCase = true) && expiresMs != null ->
-                                "Expires ${formatDateTime(expiresMs)} (${hoursLeft}h left) • No auto-debit"
+                                stringResource(R.string.sub_expires_hours, formatDateTime(expiresMs), hoursLeft.toInt())
                             isActive && expiresMs != null ->
-                                "Expires ${formatDateOnly(expiresMs)} ($daysLeft days left)"
+                                stringResource(R.string.sub_expires_days, formatDateOnly(expiresMs), daysLeft.toInt())
                             isActive ->
-                                "Unlimited AI Tutor, all lessons, Fluency X-Ray & ad-free learning."
+                                stringResource(R.string.sub_active_desc)
                             wasTrial ->
-                                "Choose Weekly, Monthly, or Yearly Premium to continue learning."
+                                stringResource(R.string.sub_trial_expired_desc)
                             else ->
-                                "Subscribe to a plan below to unlock all lessons, AI Tutor & speaking tools."
+                                stringResource(R.string.sub_none_desc)
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 TextButton(onClick = onRefresh, modifier = Modifier.testTag("refresh_subscription_button")) {
-                    Icon(Icons.Default.Refresh, contentDescription = "Sync subscription", modifier = Modifier.size(18.dp))
+                    Icon(
+                        Icons.Default.Refresh,
+                        contentDescription = stringResource(R.string.sub_sync_cd),
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
             if (isActive && !activeTier.equals("TRIAL_1DAY", ignoreCase = true)) {
                 Text(
-                    "Note: Renewing early adds extra days onto your current expiry date — you never lose remaining paid days.",
+                    stringResource(R.string.sub_renew_note),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -543,9 +558,9 @@ fun ActivePlanCard(
                 )
                 Text(
                     if (isTrial) {
-                        "/ 1 day (one-time trial • no auto-debit)"
+                        stringResource(R.string.plan_period_trial)
                     } else {
-                        "/ ${plan.durationDays} days (prepaid UPI pass)"
+                        stringResource(R.string.plan_period_days, plan.durationDays)
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = if (isBest) Color.White.copy(alpha = 0.75f) else MaterialTheme.colorScheme.onSurfaceVariant
@@ -560,7 +575,7 @@ fun ActivePlanCard(
                     modifier = Modifier.size(16.dp)
                 )
                 Text(
-                    "${plan.fairUseDailyAiLimit} AI requests / day (fair-use)",
+                    stringResource(R.string.plan_ai_limit, plan.fairUseDailyAiLimit),
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.SemiBold,
                     color = if (isBest) Color.White else MaterialTheme.colorScheme.onSurface
@@ -587,12 +602,12 @@ fun ActivePlanCard(
             val canPurchase = paymentsEnabled && purchaseEnabled && !isBusy && plan.isPublished
             ClayButton(
                 text = when {
-                    !plan.isPublished -> "Plans Temporarily Unavailable"
-                    !paymentsEnabled -> "Checkout Paused (Merchant Setup Pending)"
-                    !purchaseEnabled -> "Purchase Unavailable"
-                    isTrial -> "Start ${formatInr(plan.priceInr)} Trial via UPI"
-                    isCurrentPlan -> "Extend ${plan.name} via UPI"
-                    else -> "Subscribe — ${formatInr(plan.priceInr)} via UPI"
+                    !plan.isPublished -> stringResource(R.string.plan_unavailable_btn)
+                    !paymentsEnabled -> stringResource(R.string.plan_merchant_pending_btn)
+                    !purchaseEnabled -> stringResource(R.string.plan_purchase_unavailable_btn)
+                    isTrial -> stringResource(R.string.plan_start_trial_btn, formatInr(plan.priceInr))
+                    isCurrentPlan -> stringResource(R.string.plan_extend_btn, plan.name)
+                    else -> stringResource(R.string.plan_subscribe_btn, formatInr(plan.priceInr))
                 },
                 containerColor = accent,
                 contentColor = if (isBest) Sapphire950 else Color.White,
@@ -609,12 +624,9 @@ fun ActivePlanCard(
 @Composable
 fun TrialEligibilityNoteCard(reason: String) {
     val message = when (reason) {
-        "trial_already_used" ->
-            "Your one-time ₹1 One-Day Trial has already been used on this account. Pick Weekly, Monthly, or Yearly Premium to continue."
-        "existing_paid_history" ->
-            "The ₹1 One-Day Trial is exclusively for brand-new accounts with no prior paid plans."
-        "not_new_account" ->
-            "The ₹1 One-Day Trial is available only for newly registered accounts. Choose a Premium plan below to unlock full access."
+        "trial_already_used" -> stringResource(R.string.trial_ineligible_used)
+        "existing_paid_history" -> stringResource(R.string.trial_ineligible_history)
+        "not_new_account" -> stringResource(R.string.trial_ineligible_not_new)
         else -> return
     }
     ClayCard(
@@ -648,18 +660,18 @@ fun PlansUnavailableCard(message: String) {
     ) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
-                "Plans Temporarily Unavailable",
+                stringResource(R.string.plans_unavailable_title),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold
             )
             Text(message, style = MaterialTheme.typography.bodyMedium)
             Text(
-                "Purchasing is safely disabled until at least one published plan is available. Existing subscribers keep their valid access.",
+                stringResource(R.string.plans_unavailable_note),
                 style = MaterialTheme.typography.labelSmall
             )
             Spacer(Modifier.height(4.dp))
             ClayButton(
-                text = "Purchase Disabled",
+                text = stringResource(R.string.plans_unavailable_disabled_btn),
                 containerColor = MaterialTheme.colorScheme.outline,
                 contentColor = MaterialTheme.colorScheme.onSurface,
                 enabled = false,
@@ -682,9 +694,9 @@ fun PaymentSecurityNoteCard() {
         ) {
             Icon(Icons.Default.Security, contentDescription = null, tint = Teal500)
             Column {
-                Text("Server-Verified UPI Payments", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.payment_security_title), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 Text(
-                    "Powered by FamGateway UPI. Prepaid passes never auto-debit your bank. To protect your account, merchant keys and subscription activation stay server-verified (never inside the app). Refunds are handled manually by support (ishanmukherjee60@gmail.com).",
+                    stringResource(R.string.payment_security_body),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -704,12 +716,12 @@ fun PaymentHistorySection(
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(Icons.Default.History, contentDescription = null, tint = Teal500)
-                Text("Payment History", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.payment_history_title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             }
 
             if (transactions.isEmpty() && orders.isEmpty()) {
                 Text(
-                    "No payment orders yet. Your verified UPI receipts will appear here.",
+                    stringResource(R.string.payment_history_empty),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -724,7 +736,7 @@ fun PaymentHistorySection(
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(txn.planName.ifBlank { tierLabel(txn.tier) }, fontWeight = FontWeight.SemiBold)
+                            Text(txn.planName.ifBlank { localizedTierLabel(txn.tier) }, fontWeight = FontWeight.SemiBold)
                             Text(formatInr(txn.effectivePaidAmountInr), color = Emerald500, fontWeight = FontWeight.Bold)
                         }
                         Text(
@@ -744,7 +756,7 @@ fun PaymentHistorySection(
                         )
                         if (txn.refundStatus != "NONE" && txn.refundStatus.isNotBlank()) {
                             Text(
-                                "Refund: ${txn.refundStatus}",
+                                stringResource(R.string.payment_refund_prefix, txn.refundStatus),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Coral500,
                                 fontWeight = FontWeight.SemiBold
@@ -756,11 +768,11 @@ fun PaymentHistorySection(
                                     try {
                                         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(txn.receiptUrl)))
                                     } catch (_: Exception) {
-                                        Toast.makeText(context, "Unable to open receipt.", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(context, context.getString(R.string.payment_receipt_error), Toast.LENGTH_SHORT).show()
                                     }
                                 }
                             ) {
-                                Text("Download PDF Receipt")
+                                Text(stringResource(R.string.payment_download_receipt))
                             }
                         }
                     }
@@ -792,7 +804,7 @@ fun PaymentHistorySection(
                         }
                         if (order.status == "PENDING") {
                             TextButton(onClick = { onVerifyPendingOrder(order.orderId) }) {
-                                Text("Verify")
+                                Text(stringResource(R.string.payment_verify_action))
                             }
                         }
                     }
@@ -811,6 +823,6 @@ fun PlansLoadingRow() {
     ) {
         CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp, color = Teal500)
         Spacer(Modifier.width(10.dp))
-        Text("Loading available plans...", style = MaterialTheme.typography.bodyMedium)
+        Text(stringResource(R.string.plans_loading), style = MaterialTheme.typography.bodyMedium)
     }
 }
