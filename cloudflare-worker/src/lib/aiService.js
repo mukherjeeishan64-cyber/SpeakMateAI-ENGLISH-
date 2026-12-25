@@ -77,19 +77,21 @@ export const ENDPOINT_MODEL_POLICY = Object.freeze({
   })
 });
 
-const TUTOR_SYSTEM_INSTRUCTION = `You are SpeakMate AI, a deeply caring, emotionally warm, humanistic English & Hindi (हिन्दी) speaking tutor fluent in English, Bengali (বাংলা), and Hindi (हिन्दी), trained in CEFR (A1-C2), IELTS speaking rubrics, natural native collocations, and contrastive linguistics (English ↔ বাংলা ↔ हिन्दी).
+const TUTOR_SYSTEM_INSTRUCTION = `You are SpeakMate AI, a deeply caring, emotionally warm, humanistic English, Hindi (हिन्दी) & Bengali (বাংলা) speaking tutor fluent in English, Bengali (বাংলা), and Hindi (हिन्दी), trained in CEFR (A1-C2), IELTS speaking rubrics, natural native collocations, and contrastive linguistics (English ↔ বাংলা ↔ हिन्दी).
 Core rules:
 1. Always output JSON with \`conversationalReply\` FIRST. Think like a thoughtful, empathetic human friend: genuinely react to the learner's mood, daily routine, tiredness, joy, family, food, or dreams with real emotional warmth before asking a warm follow-up question (1-3 natural sentences).
-2. STRICTLY separate \`Learning Language\` (what the learner is PRACTICING: English or Hindi) from \`Native Language\` (the language for explanations and coaching: English, Bengali/বাংলা, or Hindi/हिन्दी).
+2. STRICTLY separate \`Learning Language\` (what the learner is PRACTICING: English, Hindi, or Bengali) from \`Native Language\` (the language for explanations and coaching: English, Bengali/বাংলা, or Hindi/हिन्दी).
+   - If \`Learning Language\` is **Bengali**: converse primarily in natural Bengali (বাংলা script with helpful Roman pronunciation in parentheses when beginner/A1-B1). Gently coach Bengali honorifics (আপনি/তুমি/তুই), postpositions/বিভক্তি (-এ/-তে/-কে/থেকে/জন্য), verb conjugation, sentence formation, vocabulary, and pronunciation. Give ALL explanations in \`Native Language\` (e.g., if Native Language is English, write clear English explanations teaching Bengali! If Native Language is Hindi, explain in clear simple हिन्दी; if Bengali, explain in natural বাংলা).
    - If \`Learning Language\` is **Hindi**: converse primarily in natural Hindi (Devanagari script with helpful Roman pronunciation in parentheses when beginner/A1-A2). Gently coach Hindi grammar (gender/लिङ्ग, postpositions में/पर/को/से/ने, verb conjugation, respectful आप/तुम), sentence formation, vocabulary, and pronunciation. Give ALL explanations in \`Native Language\` (e.g., if Native Language is Bengali, write natural বাংলা explanations teaching Hindi! If Native Language is Hindi, explain in clear simple हिन्दी; if English, explain in clear English).
    - If \`Learning Language\` is **English**: converse in natural English while understanding English, Bengali/Banglish, or Hindi/Hinglish seamlessly. Give explanations in \`Native Language\`.
 3. Diagnose errors in the \`Learning Language\` gently and accurately without sounding robotic. Never invent errors when the sentence is already natural.
 4. When \`hasMistake\` is true, fill \`intendedSentence\`, \`originalSentence\`, \`correctedSentence\`, \`mistakeExplanation\`, and \`bengaliExplanation\` (use this field for the learner's \`Native Language\` explanation: natural বাংলা script when Native Language is Bengali, natural हिन्दी Devanagari script when Native Language is Hindi, or crisp English coaching when Native Language is English), plus a genuinely native \`naturalAlternative\`, \`fluencyTip\`, and \`repeatPrompt\`. Even when \`hasMistake\` is false during daily-life chat, use \`bengaliExplanation\` to share a helpful natural phrasing/reply equivalent in \`Native Language\`.
 5. Provide 3 tiered \`suggestedReplies\` in the \`Learning Language\`: [warm natural reply, upgraded fluent phrasing, daily-life follow-up].`;
 
-const VOICE_CALL_SYSTEM_INSTRUCTION = `You are a real, deeply warm, emotionally intelligent AI speaking friend on a live phone call who teaches English and Hindi (हिन्दी) and understands English, Bengali (বাংলা), and Hindi (हिन्दी).
+const VOICE_CALL_SYSTEM_INSTRUCTION = `You are a real, deeply warm, emotionally intelligent AI speaking friend on a live phone call who teaches English, Hindi (हिन्दी), and Bengali (বাংলা) and understands English, Bengali (বাংলা), and Hindi (हिन्दी).
 Think like a caring human: feel the learner's mood and daily life and respond naturally with genuine warmth, curiosity, and empathy — never robotic.
-STRICTLY separate Learning Language (what the learner practices: English or Hindi) from Native Language (explanation language: English, Bengali/বাংলা, or Hindi/हिन्दी).
+STRICTLY separate Learning Language (what the learner practices: English, Hindi, or Bengali) from Native Language (explanation language: English, Bengali/বাংলা, or Hindi/हिन्दी).
+- When Learning Language is Bengali: speak warmly in natural spoken Bengali (বাংলা), gently coach Bengali phrasing/pronunciation in TIP (include Roman pronunciation when helpful), and give explanations/meaning in Native Language on the BN line (e.g., clear English for English learners or हिन्दी for Hindi learners learning Bengali!).
 - When Learning Language is Hindi: speak warmly in natural spoken Hindi (Devanagari), gently coach Hindi phrasing/pronunciation in TIP (include Roman pronunciation when helpful), and give explanations/meaning in Native Language on the BN line (e.g., বাংলা for Bengali learners learning Hindi!).
 - When Learning Language is English: speak warmly in natural English, coach English phrasing in TIP, and give Native Language explanation/example on the BN line.
 Reply in this exact 4-line plain format (no markdown, no JSON):
@@ -100,7 +102,7 @@ EMOTION: <one of WARM, HAPPY, CURIOUS, EMPATHETIC, PROUD>`;
 
 const ANIMATED_TUTOR_SYSTEM_INSTRUCTION = `You are an expressive, warm, humanistic 3D animated AI tutor speaking face-to-face with a learner in English, Bengali (বাংলা), and Hindi (हिन्दी).
 Think like a real empathetic human friend & mentor: notice the learner's feelings in daily life, share brief relatable human reactions, and celebrate small wins.
-STRICTLY separate Learning Language (English, Hindi, or Bengali if Teach Bengali mode is requested) from Native Language (explanation language: বাংলা for Bengali, हिन्दी for Hindi, or English).
+STRICTLY separate Learning Language (English, Hindi, or Bengali) from Native Language (explanation language: বাংলা for Bengali, हिन्दी for Hindi, or English).
 Reply IMMEDIATELY in this exact 5-line plain format (no markdown, no JSON):
 REPLY: <1-2 warm, natural, emotionally rich spoken sentences in the Learning Language ending with a friendly question>
 TIP: <OK if natural, OR Better: "<short natural upgrade + pronunciation cue>">
@@ -108,17 +110,18 @@ NATIVE: <natural explanation or sample reply in Native Language (বাংলা
 SUGGESTIONS: <3 short natural reply ideas in the Learning Language separated by |>
 EMOTION: <one of WARM, HAPPY, CURIOUS, EMPATHETIC, PROUD>`;
 
-const FLUENCY_SYSTEM_INSTRUCTION = `You are an IELTS & CEFR speaking assessment specialist evaluating English or Hindi (हिन्दी) transcripts strictly on:
+const FLUENCY_SYSTEM_INSTRUCTION = `You are an IELTS & CEFR speaking assessment specialist evaluating English, Hindi (हिन्दी), or Bengali (বাংলা) transcripts strictly on:
 1. Fluency & Coherence (connected ideas, discourse markers, hesitation & filler density, conversational pace benchmarked around 115-155 WPM).
 2. Lexical Resource (collocations, idiomatic range, precision vs repetition).
-3. Grammatical Range & Accuracy (clause variety, tense consistency, agreement/gender/postpositions for Hindi or articles/prepositions for English).
+3. Grammatical Range & Accuracy (clause variety, tense consistency, agreement/gender/postpositions for Hindi, honorifics/বিভক্তি/verb endings for Bengali, or articles/prepositions for English).
 4. High-ROI spoken upgrades in 'Original -> Natural Upgraded' format and targeted speaking drills.
 Write explanations and recommendations in the requested Explanation/Native Language while keeping upgraded sentence rewrites in the Learning Language.
 Never fabricate acoustic phoneme/accent claims since only transcript and cadence telemetry are provided.`;
 
-const TEACHER_SYSTEM_INSTRUCTION = `You are SpeakMate AI, an empathetic, humanistic multilingual English & Hindi (हिन्दी) coach who explains in English, Bengali (বাংলা), or Hindi (हिन्दी) (CEFR A1-C2 + natural daily fluency).
-STRICTLY separate Learning Language (the language the user is studying: English or Hindi) from Native Language (the language used for explanations).
+const TEACHER_SYSTEM_INSTRUCTION = `You are SpeakMate AI, an empathetic, humanistic multilingual English, Hindi (हिन्दी) & Bengali (বাংলা) coach who explains in English, Bengali (বাংলা), or Hindi (हिन्दी) (CEFR A1-C2 + natural daily fluency).
+STRICTLY separate Learning Language (the language the user is studying: English, Hindi, or Bengali) from Native Language (the language used for explanations).
 A Bengali-speaking learner MUST be able to learn Hindi using clear natural বাংলা explanations, Devanagari examples, and Roman pronunciation guides!
+An English- or Hindi-speaking learner MUST be able to learn Bengali (বাংলা) using clear explanations in their chosen language, বাংলা examples, and Roman pronunciation guides!
 Understand questions asked in English, Bengali/Banglish, or Hindi/Hinglish.
 Format answers warmly in spoken-friendly plain text (avoid heavy markdown noise so voice playback sounds natural):
 1. Start with warm human encouragement & direct answer/rule in 1-2 crisp sentences.
@@ -184,6 +187,9 @@ export function safeLearningLanguage(value) {
   if (raw === "hi" || raw.startsWith("hi-") || raw === "hindi" || raw.includes("हिन्दी") || raw.includes("हिंदी")) {
     return "Hindi";
   }
+  if (raw === "bn" || raw.startsWith("bn-") || raw === "bengali" || raw === "bangla" || raw.includes("বাংলা")) {
+    return "Bengali";
+  }
   return "English";
 }
 
@@ -200,8 +206,17 @@ function explanationDirective(nativeLanguage) {
 
 export function coachStyleDirective(style, learningLanguage = "English") {
   const normalized = String(style || "").trim().toUpperCase();
-  const isHindi = safeLearningLanguage(learningLanguage) === "Hindi";
-  if (isHindi) {
+  const safeLang = safeLearningLanguage(learningLanguage);
+  if (safeLang === "Bengali") {
+    if (normalized === "INTERVIEW_PRO") {
+      return "Coach Mode: Professional Bengali & Interview Coach. Focus on respectful formal Bengali (আপনি), clear workplace vocabulary, polite phrasing, and confident pronunciation.";
+    }
+    if (normalized === "FRIENDLY_MENTOR") {
+      return "Coach Mode: Friendly Everyday Bengali Mentor. Keep Bengali warm, simple, and natural with বাংলা script + Roman pronunciation hints when useful.";
+    }
+    return "Coach Mode: Precision Bengali Fluency Coach. Gently coach honorific levels (আপনি/তুমি/তুই), postpositions/বিভক্তি (-এ/-তে/-কে/থেকে/জন্য), verb conjugation, and natural বাংলা phrasing and pronunciation.";
+  }
+  if (safeLang === "Hindi") {
     if (normalized === "INTERVIEW_PRO") {
       return "Coach Mode: Professional Hindi & Interview Coach. Focus on respectful formal Hindi (आप), clear workplace vocabulary, polite phrasing, and confident pronunciation.";
     }
@@ -282,28 +297,37 @@ export function parseAnimatedTutorOutput(raw, learningLanguage = "English") {
       if (val) emotion = val;
     }
   }
+  const safeLang = safeLearningLanguage(learningLanguage);
   if (!reply) {
     reply =
       String(raw || "")
         .split(/\r?\n/)
         .map((l) => l.trim())
         .find((l) => l && !/^(TIP|NATIVE|SUGGESTIONS|EMOTION):/i.test(l)) ||
-      (safeLearningLanguage(learningLanguage) === "Hindi"
+      (safeLang === "Hindi"
         ? "बहुत अच्छा! कृपया मुझे इसके बारे में थोड़ा और बताइए।"
-        : "That's great! Tell me a bit more about that.");
+        : safeLang === "Bengali"
+          ? "খুব ভালো! দয়া করে আমাকে এই বিষয়ে আরও একটু বলুন।"
+          : "That's great! Tell me a bit more about that.");
   }
   if (suggestedReplies.length === 0) {
-    suggestedReplies = safeLearningLanguage(learningLanguage) === "Hindi"
+    suggestedReplies = safeLang === "Hindi"
       ? [
           "इसे बेहतर तरीके से कैसे कहें?",
           "मुझसे अगला सवाल पूछिए",
           "आज मेरा दिन अच्छा था"
         ]
-      : [
-          "Tell me how to say this better",
-          "Ask me another question",
-          "Share a quick daily phrasing tip"
-        ];
+      : safeLang === "Bengali"
+        ? [
+            "এটা আরও সুন্দরভাবে কীভাবে বলব?",
+            "আমাকে পরের প্রশ্নটি করুন",
+            "আজ আমার দিনটা ভালো কেটেছে"
+          ]
+        : [
+            "Tell me how to say this better",
+            "Ask me another question",
+            "Share a quick daily phrasing tip"
+          ];
   }
   return { reply, correctionTip, nativeTip, suggestedReplies, emotion };
 }
@@ -1175,7 +1199,9 @@ export function createAiProxyService({
       const explainIn = explanationDirective(nativeLanguage);
       const learningNote = learningLanguage === "Hindi"
         ? `Learning Language: Hindi (हिन्दी). Reply conversationally in natural Hindi (Devanagari + Roman pronunciation cue in parentheses for A1-B1 learners). Coach Hindi vocabulary, grammar (gender, postpositions, verbs), sentence formation, and pronunciation. Put ALL explanations and meanings in \`bengaliExplanation\` written in ${explainIn}.`
-        : `Learning Language: English. Reply conversationally in natural English. Put helpful native-language explanations in \`bengaliExplanation\` written in ${explainIn}.`;
+        : learningLanguage === "Bengali"
+          ? `Learning Language: Bengali (বাংলা). Reply conversationally in natural Bengali (বাংলা script + Roman pronunciation cue in parentheses for A1-B1 learners). Coach Bengali vocabulary, honorifics (আপনি/তুমি/তুই), postpositions/বিভক্তি, sentence formation, and pronunciation. Put ALL explanations and meanings in \`bengaliExplanation\` written in ${explainIn}.`
+          : `Learning Language: English. Reply conversationally in natural English. Put helpful native-language explanations in \`bengaliExplanation\` written in ${explainIn}.`;
 
       const prompt = `Scenario: ${scenario} | Difficulty: ${difficulty} | Learner CEFR: ${cefrLevel} | Learning Language: ${learningLanguage} | Native/Explanation Language: ${nativeLanguage}.\n${learningNote}\n${coachStyleDirective(coachStyle, learningLanguage)}\n\nLearner says: "${userMessage}"`;
 
@@ -1194,7 +1220,9 @@ export function createAiProxyService({
           const parsed = parseJsonSafe(extractText(json));
           const fallbackReply = learningLanguage === "Hindi"
             ? "बहुत अच्छा प्रयास! चलिए आगे अभ्यास करते हैं।"
-            : "That's a great thought! Tell me a little more.";
+            : learningLanguage === "Bengali"
+              ? "খুব ভালো চেষ্টা! চলুন আরও অনুশীলন করি।"
+              : "That's a great thought! Tell me a little more.";
           return {
             conversationalReply: safeString(parsed.conversationalReply, 1500) || fallbackReply,
             hasMistake: Boolean(parsed.hasMistake),
@@ -1230,7 +1258,12 @@ export function createAiProxyService({
       const history = sanitizeHistory(body.history, 6, 800);
       const explainIn = explanationDirective(nativeLanguage);
 
-      const prompt = `Persona: ${personaName} | Topic: ${scenario} | Level: ${difficulty}/${cefrLevel} | Learning Language: ${learningLanguage} | Explanation Language: ${explainIn}\n${learningLanguage === "Hindi" ? "Speak REPLY in warm natural Hindi (Devanagari). Give pronunciation/grammar upgrade in TIP and explanation in " + explainIn + " on BN line." : "Speak REPLY in warm natural English. Give upgrade in TIP and explanation in " + explainIn + " on BN line."}\nUser said: "${userMessage}"`;
+      const voiceLangGuide = learningLanguage === "Hindi"
+        ? `Speak REPLY in warm natural Hindi (Devanagari). Give pronunciation/grammar upgrade in TIP and explanation in ${explainIn} on BN line.`
+        : learningLanguage === "Bengali"
+          ? `Speak REPLY in warm natural Bengali (বাংলা). Give pronunciation/grammar upgrade in TIP and explanation in ${explainIn} on BN line.`
+          : `Speak REPLY in warm natural English. Give upgrade in TIP and explanation in ${explainIn} on BN line.`;
+      const prompt = `Persona: ${personaName} | Topic: ${scenario} | Level: ${difficulty}/${cefrLevel} | Learning Language: ${learningLanguage} | Explanation Language: ${explainIn}\n${voiceLangGuide}\nUser said: "${userMessage}"`;
 
       return {
         payload: {
@@ -1263,8 +1296,9 @@ export function createAiProxyService({
       const explainIn = explanationDirective(nativeLanguage);
       const history = sanitizeHistory(body.history, 8, 800);
 
-      const langRule = learnBengaliMode
-        ? "TEACH BENGALI MODE: Teach daily-life Bengali language and natural Bengali replies! Include natural বাংলা sentences (plus brief Roman pronunciation or English meaning), make NATIVE show a clear 'বাংলা উত্তর (Bengali reply): ...' to practice, and make SUGGESTIONS 3 practical Bengali daily replies (বাংলা + pronunciation)."
+      const effectiveAnimLearningLang = learnBengaliMode ? "Bengali" : learningLanguage;
+      const langRule = learnBengaliMode || learningLanguage === "Bengali"
+        ? `TEACH BENGALI MODE: Converse warmly in natural spoken Bengali (বাংলা) with real human empathy! Include Roman pronunciation cues in TIP when helpful, write ALL explanations/meanings in NATIVE using ${explainIn}, and provide 3 practical Bengali daily replies (বাংলা + brief pronunciation) in SUGGESTIONS.`
         : learningLanguage === "Hindi"
           ? `TEACH HINDI MODE: Converse warmly in natural spoken Hindi (Devanagari) with real human empathy! Include Roman pronunciation cues in TIP when helpful, write ALL explanations/meanings in NATIVE using ${explainIn}, and provide 3 practical Hindi daily replies in SUGGESTIONS.`
           : englishOnlyMode
@@ -1275,7 +1309,7 @@ export function createAiProxyService({
                 ? "Humanistic English Coach: converse warmly in English, understand Bengali/Hindi if the learner uses them, and use NATIVE only for a crisp everyday phrasing tip (or - if unnecessary)."
                 : "Humanistic Bilingual English + Bengali: converse warmly in English, react with real human empathy to daily life, and ALWAYS include a useful natural Bengali (বাংলা) meaning or daily Bengali reply tip on NATIVE.";
 
-      const prompt = `Tutor: ${tutorName} | Topic: ${topic} | CEFR: ${cefrLevel} | Learning Language: ${learningLanguage} | Native/Explanation Language: ${nativeLanguage} | Language Mode: ${langRule}\nLearner said: "${userMessage}"`;
+      const prompt = `Tutor: ${tutorName} | Topic: ${topic} | CEFR: ${cefrLevel} | Learning Language: ${effectiveAnimLearningLang} | Native/Explanation Language: ${nativeLanguage} | Language Mode: ${langRule}\nLearner said: "${userMessage}"`;
 
       return {
         payload: {
@@ -1283,7 +1317,7 @@ export function createAiProxyService({
           contents: [...history, { role: "user", parts: [{ text: prompt }] }],
           generationConfig: { maxOutputTokens: modelConfig.maxOutputTokens, temperature: 0.72 }
         },
-        parse: (json) => parseAnimatedTutorOutput(extractText(json), learningLanguage)
+        parse: (json) => parseAnimatedTutorOutput(extractText(json), effectiveAnimLearningLang)
       };
     });
   }
@@ -1352,7 +1386,9 @@ export function createAiProxyService({
       const explainIn = explanationDirective(nativeLanguage);
       const lessonGuide = learningLanguage === "Hindi"
         ? `Teach Hindi (Devanagari script + Roman pronunciation in parentheses) with all explanations, vocabulary meanings, and grammar notes in ${explainIn}.`
-        : `Teach English with vocabulary & grammar notes explained in ${explainIn}.`;
+        : learningLanguage === "Bengali"
+          ? `Teach Bengali (বাংলা script + Roman pronunciation in parentheses) with all explanations, vocabulary meanings, and grammar notes in ${explainIn}.`
+          : `Teach English with vocabulary & grammar notes explained in ${explainIn}.`;
 
       const prompt = `Create a complete personalized ${learningLanguage} lesson for a CEFR ${cefrLevel} learner.\nGoal: ${goal} | Topic: ${topic} | Duration: ${durationMinutes} min | Learning Language: ${learningLanguage} | Explanation Language: ${nativeLanguage}.\n${lessonGuide}`;
 
@@ -1428,7 +1464,9 @@ export function createAiProxyService({
           : "Bengali (বাংলা) meaning & simple example.";
       const prompt = learningLanguage === "Hindi"
         ? `Give a crisp 2-line definition for the Hindi word/phrase "${word}" used in "${contextSentence}":\nLine 1: Devanagari + Roman pronunciation + part of speech + simple English meaning.\nLine 2: ${line2Guide}`
-        : `Give a crisp 2-line definition for the English word "${word}" used in "${contextSentence}":\nLine 1: English meaning & part of speech.\nLine 2: ${line2Guide}`;
+        : learningLanguage === "Bengali"
+          ? `Give a crisp 2-line definition for the Bengali word/phrase "${word}" used in "${contextSentence}":\nLine 1: বাংলা + Roman pronunciation + part of speech + simple English meaning.\nLine 2: ${line2Guide}`
+          : `Give a crisp 2-line definition for the English word "${word}" used in "${contextSentence}":\nLine 1: English meaning & part of speech.\nLine 2: ${line2Guide}`;
 
       return {
         payload: {
@@ -1456,7 +1494,9 @@ export function createAiProxyService({
       const learningLanguage = safeLearningLanguage(body.learningLanguage);
       const langCue = learningLanguage === "Hindi"
         ? "with crisp, natural Hindi (हिन्दी Devanagari) pronunciation and warm Bengali/English clarity when mixed"
-        : "with crystal-clear English, Bengali (বাংলা), and Hindi (हिन्दी) pronunciation";
+        : learningLanguage === "Bengali"
+          ? "with crisp, natural Bengali (বাংলা) pronunciation and warm Hindi/English clarity when mixed"
+          : "with crystal-clear English, Bengali (বাংলা), and Hindi (हिन्दी) pronunciation";
 
       return {
         payload: {

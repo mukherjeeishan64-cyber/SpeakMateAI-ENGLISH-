@@ -1249,5 +1249,107 @@ test("AI proxy classifies upstream failures, falls back on 404/400/MAX_TOKENS, a
   assert.match(ttsUrls[1], /flash-lite-tts/);
 });
 
+test("AI proxy separates learningLanguage=Bengali from English and Hindi explanation languages across endpoints", async () => {
+  const now = () => Date.UTC(2026, 11, 25, 11, 0, 0);
+  const captured = [];
+  const db = makeInMemoryFirestore({
+    "users/u_bn": { premiumActive: true, subscriptionTier: "PREMIUM_MONTHLY" },
+    "subscriptions/u_bn": {
+      active: true,
+      tier: "PREMIUM_MONTHLY",
+      fairUseDailyAiLimit: 100,
+      expiresAt: FirestoreTimestamp.fromMillis(now() + 86_400_000)
+    }
+  }, now);
 
+  const aiService = createAiProxyService({
+    db,
+    auth: { async verifyIdToken() { return { uid: "u_bn", email: "bn@example.com", email_verified: true }; } },
+    serverTimestamp,
+    isTimestamp: isFirestoreTimestamp,
+    getGeminiApiKey: () => "fake-key-for-unit-test",
+    getAllowedOrigins: () => new Set(),
+    nowMs: now,
+    fetchFn: async (url, init) => {
+      const payload = JSON.parse(init.body);
+      captured.push({ url, payload });
+      if (url.includes("tts")) {
+        return new Response(JSON.stringify({
+          candidates: [{ content: { parts: [{ inlineData: { mimeType: "audio/wav", data: "UklGRg==" } }] } }]
+        }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      if (payload.generationConfig?.responseMimeType === "application/json") {
+        const promptText = JSON.stringify(payload.contents || []);
+        if (promptText.includes("Learner says:")) {
+          return new Response(JSON.stringify({
+            candidates: [{ content: { parts: [{ text: JSON.stringify({ conversationalReply: "নমস্কার! আপনি কেমন আছেন?", hasMistake: false, bengaliExplanation: "Great polite greeting!" }) }] } }]
+          }), { status: 200, headers: { "Content-Type": "application/json" } });
+        }
+        return new Response(JSON.stringify({
+          candidates: [{ content: { parts: [{ text: JSON.stringify({ title: "Bengali Basics", introduction: "Intro", grammarSummary: "SOV", vocabulary: ["নমস্কার"], dialogueLines: ["A: নমস্কার"], exercises: ["Try"], speakingTask: "Speak" }) }] } }]
+        }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      return new Response(JSON.stringify({
+        candidates: [{ content: { parts: [{ text: "REPLY: নমস্কার!\nTIP: OK\nBN: Polite greeting\nNATIVE: हिन्दी टिप\nSUGGESTIONS: ভালো আছি|ধন্যবাদ|আপনি কেমন?\nEMOTION: WARM" }] } }]
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+  });
 
+  function makeReqRes(body) {
+    let statusCode = 200;
+    let jsonBody = null;
+    const req = { method: "POST", headers: { authorization: "Bearer token" }, body };
+    const res = {
+      set() {},
+      status(code) { statusCode = code; return res; },
+      send() { return res; },
+      json(data) { jsonBody = data; return res; }
+    };
+    return { req, res, getStatus: () => statusCode, getJson: () => jsonBody };
+  }
+
+  // 1. /ai/tutor: English learner learning Bengali
+  const tutorCall = makeReqRes({ userMessage: "Nomoshkar", learningLanguage: "Bengali", nativeLanguage: "English", cefrLevel: "A1" });
+  await aiService.handleAiTutor(tutorCall.req, tutorCall.res);
+  assert.equal(tutorCall.getStatus(), 200);
+  assert.match(captured[0].payload.contents[0].parts[0].text, /Learning Language: Bengali \(বাংলা\)/);
+  assert.match(captured[0].payload.contents[0].parts[0].text, /clear, learner-friendly English/);
+
+  // 2. /ai/voice-call: Hindi learner learning Bengali
+  const voiceCall = makeReqRes({ userMessage: "Kemon aachhen?", learningLanguage: "bangla", nativeLanguage: "Hindi", cefrLevel: "A1" });
+  await aiService.handleAiVoiceCall(voiceCall.req, voiceCall.res);
+  assert.equal(voiceCall.getStatus(), 200);
+  assert.match(captured[1].payload.contents[0].parts[0].text, /warm natural Bengali \(বাংলা\)/);
+  assert.match(captured[1].payload.contents[0].parts[0].text, /Hindi \(हिन्दी Devanagari script\)/);
+
+  // 3. /ai/animated-tutor: learnBengaliMode with Hindi explanations
+  const animCall = makeReqRes({ userMessage: "Teach me greetings", learningLanguage: "Bengali", nativeLanguage: "Hindi", learnBengaliMode: true });
+  await aiService.handleAiAnimatedTutor(animCall.req, animCall.res);
+  assert.equal(animCall.getStatus(), 200);
+  assert.match(captured[2].payload.contents[0].parts[0].text, /TEACH BENGALI MODE/);
+  assert.match(captured[2].payload.contents[0].parts[0].text, /Hindi \(हिन्दी Devanagari script\)/);
+
+  // 4. /ai/lesson-generator
+  const lessonCall = makeReqRes({ topic: "Greetings", goal: "Speak politely", cefrLevel: "A1", durationMinutes: 10, learningLanguage: "Bengali", nativeLanguage: "English" });
+  await aiService.handleAiLessonGenerator(lessonCall.req, lessonCall.res);
+  assert.equal(lessonCall.getStatus(), 200);
+  assert.match(captured[3].payload.contents[0].parts[0].text, /Teach Bengali \(বাংলা script/);
+
+  // 5. /ai/teacher
+  const teacherCall = makeReqRes({ question: "Difference between আপনি and তুমি?", learningLanguage: "bn", nativeLanguage: "Hindi", cefrLevel: "A2" });
+  await aiService.handleAiTeacher(teacherCall.req, teacherCall.res);
+  assert.equal(teacherCall.getStatus(), 200);
+  assert.match(captured[4].payload.contents[0].parts[0].text, /Precision Bengali Fluency Coach/);
+
+  // 6. /ai/translate
+  const translateCall = makeReqRes({ word: "ধন্যবাদ", contextSentence: "সাহায্যের জন্য ধন্যবাদ", learningLanguage: "Bengali", targetLanguage: "Hindi" });
+  await aiService.handleAiTranslate(translateCall.req, translateCall.res);
+  assert.equal(translateCall.getStatus(), 200);
+  assert.match(captured[5].payload.contents[0].parts[0].text, /Bengali word\/phrase/);
+
+  // 7. /ai/tts
+  const ttsCall = makeReqRes({ text: "নমস্কার! আপনি কেমন আছেন?", learningLanguage: "Bengali" });
+  await aiService.handleAiTts(ttsCall.req, ttsCall.res);
+  assert.equal(ttsCall.getStatus(), 200);
+  assert.match(captured[6].payload.contents[0].parts[0].text, /natural Bengali \(বাংলা\) pronunciation/);
+});

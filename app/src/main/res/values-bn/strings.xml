@@ -9,6 +9,7 @@
     <string name="learning_language_section_subtitle">আপনি কোন ভাষা শিখতে চান তা বেছে নিন। ব্যাখ্যা আপনার উপরের অ্যাপ ভাষাতেই থাকবে।</string>
     <string name="learning_mode_english_badge">ইংরেজি শিখছেন (A1–C2)</string>
     <string name="learning_mode_hindi_badge">হিন্দি শিখছেন (A1–C1)</string>
+    <string name="learning_mode_bengali_badge">বাংলা শিখছেন (A1–C1)</string>
     <string name="lang_en_name">English</string>
     <string name="lang_bn_name">বাংলা</string>
     <string name="lang_hi_name">हिन्दी</string>

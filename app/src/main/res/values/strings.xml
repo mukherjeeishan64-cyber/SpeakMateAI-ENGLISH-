@@ -12,6 +12,7 @@
     <string name="learning_language_section_subtitle">Choose what you want to learn. Explanations stay in your app language above.</string>
     <string name="learning_mode_english_badge">Learning English (A1–C2)</string>
     <string name="learning_mode_hindi_badge">Learning Hindi (A1–C1)</string>
+    <string name="learning_mode_bengali_badge">Learning Bengali (A1–C1)</string>
     <string name="lang_en_name">English</string>
     <string name="lang_bn_name">বাংলা</string>
     <string name="lang_hi_name">हिन्दी</string>

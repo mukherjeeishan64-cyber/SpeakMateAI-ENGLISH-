@@ -281,6 +281,14 @@ enum class LearningLanguage(
         aiLanguageName = "Hindi",
         speechLocaleTag = "hi-IN",
         flagEmoji = "🇮🇳"
+    ),
+    BENGALI(
+        code = "bn",
+        nativeLabel = "বাংলা",
+        englishLabel = "Bengali",
+        aiLanguageName = "Bengali",
+        speechLocaleTag = "bn-IN",
+        flagEmoji = "🇧🇩"
     );
 
     companion object {
@@ -288,6 +296,7 @@ enum class LearningLanguage(
             val normalized = raw.orEmpty().trim().lowercase(Locale.ROOT)
             return when {
                 normalized.startsWith("hi") || normalized == "hindi" -> HINDI
+                normalized.startsWith("bn") || normalized == "bengali" || normalized == "bangla" -> BENGALI
                 else -> ENGLISH
             }
         }

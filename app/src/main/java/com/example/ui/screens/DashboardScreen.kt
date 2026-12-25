@@ -276,10 +276,10 @@ fun DashboardScreen(
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = if (learningLanguage == LearningLanguage.HINDI) {
-                                    stringResource(R.string.learning_mode_hindi_badge)
-                                } else {
-                                    stringResource(R.string.learning_mode_english_badge)
+                                text = when (learningLanguage) {
+                                    LearningLanguage.HINDI -> stringResource(R.string.learning_mode_hindi_badge)
+                                    LearningLanguage.BENGALI -> stringResource(R.string.learning_mode_bengali_badge)
+                                    LearningLanguage.ENGLISH -> stringResource(R.string.learning_mode_english_badge)
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Teal500

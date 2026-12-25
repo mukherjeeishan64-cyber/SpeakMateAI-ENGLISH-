@@ -185,10 +185,10 @@ fun TutorScreen(
                     Column(Modifier.weight(1f)) {
                         val activeLearnLang = com.example.core.LearningLanguage.fromCode(prefs.learningLanguage)
                         Text(
-                            if (activeLearnLang == com.example.core.LearningLanguage.HINDI) {
-                                "AI हिन्दी Tutor"
-                            } else {
-                                "AI Speaking Tutor"
+                            when (activeLearnLang) {
+                                com.example.core.LearningLanguage.HINDI -> "AI हिन्दी Tutor"
+                                com.example.core.LearningLanguage.BENGALI -> "AI বাংলা Tutor"
+                                com.example.core.LearningLanguage.ENGLISH -> "AI Speaking Tutor"
                             },
                             style = MaterialTheme.typography.titleLarge
                         )

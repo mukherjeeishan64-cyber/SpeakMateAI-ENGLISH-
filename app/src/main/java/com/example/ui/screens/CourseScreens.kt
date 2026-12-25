@@ -58,6 +58,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.AppLanguage
 import com.example.core.CompactLearningLanguageRow
 import com.example.core.LearningLanguage
+import com.example.data.curriculum.BengaliLearningCatalog
 import com.example.data.curriculum.CourseCatalog
 import com.example.data.curriculum.CurriculumLesson
 import com.example.data.curriculum.HindiLearningCatalog
@@ -99,9 +100,16 @@ fun CourseScreen(
 
     val prefs by viewModel.localPrefs.collectAsStateWithLifecycle()
     val learningLanguage = LearningLanguage.fromCode(prefs.learningLanguage)
-    val isHindiMode = learningLanguage == LearningLanguage.HINDI
-    val sourceLessons = if (isHindiMode) HindiLearningCatalog.lessons else CourseCatalog.allLessons
-    val sourceCategories = if (isHindiMode) HindiLearningCatalog.categories else CourseCatalog.categories
+    val sourceLessons = when (learningLanguage) {
+        LearningLanguage.HINDI -> HindiLearningCatalog.lessons
+        LearningLanguage.BENGALI -> BengaliLearningCatalog.lessons
+        LearningLanguage.ENGLISH -> CourseCatalog.allLessons
+    }
+    val sourceCategories = when (learningLanguage) {
+        LearningLanguage.HINDI -> HindiLearningCatalog.categories
+        LearningLanguage.BENGALI -> BengaliLearningCatalog.categories
+        LearningLanguage.ENGLISH -> CourseCatalog.categories
+    }
     val totalCoreLessons = sourceLessons.size
     val completedCoreCount = sourceLessons.count { it.id in completedIds }
 
@@ -132,19 +140,19 @@ fun CourseScreen(
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                if (isHindiMode) {
-                    "Complete Hindi Course ($totalCoreLessons Lessons)"
-                } else {
-                    "Complete English Course (120 Lessons)"
+                when (learningLanguage) {
+                    LearningLanguage.HINDI -> "Complete Hindi Course ($totalCoreLessons Lessons)"
+                    LearningLanguage.BENGALI -> "Complete Bengali Course ($totalCoreLessons Lessons)"
+                    LearningLanguage.ENGLISH -> "Complete English Course (120 Lessons)"
                 },
                 style = MaterialTheme.typography.headlineMedium
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                if (isHindiMode) {
-                    "A1 to C1 Hindi curriculum (Devanagari + Roman) with explanations in your chosen app language."
-                } else {
-                    "A1 to C2 structured curriculum with progressive unlocking and offline study downloads."
+                when (learningLanguage) {
+                    LearningLanguage.HINDI -> "A1 to C1 Hindi curriculum (Devanagari + Roman) with explanations in your chosen app language."
+                    LearningLanguage.BENGALI -> "A1 to C1 Bengali curriculum (বাংলা + Roman) with explanations in your chosen app language."
+                    LearningLanguage.ENGLISH -> "A1 to C2 structured curriculum with progressive unlocking and offline study downloads."
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -227,7 +235,7 @@ fun CourseScreen(
         } else {
             items(filteredLessons, key = { it.id }) { lesson ->
                 val isCompleted = lesson.id in completedIds
-                val unlocked = if (isHindiMode) true else CourseCatalog.isLessonUnlocked(lesson, completedIds, isPremium)
+                val unlocked = if (learningLanguage != LearningLanguage.ENGLISH) true else CourseCatalog.isLessonUnlocked(lesson, completedIds, isPremium)
                 val isDownloaded = lesson.id in offlineIds
                 val bestScore = scoreMap[lesson.id]
 
@@ -336,11 +344,17 @@ fun LessonDetailScreen(
     }
     val lesson = remember(lessonId) {
         HindiLearningCatalog.lessons.firstOrNull { it.id == lessonId }
+            ?: BengaliLearningCatalog.lessons.firstOrNull { it.id == lessonId }
             ?: CourseCatalog.allLessons.firstOrNull { it.id == lessonId }
             ?: CourseCatalog.allLessons.first()
     }
     val hindiNote = remember(lessonId) { HindiLearningCatalog.noteForLesson(lessonId) }
-    val speechLocaleTag = if (hindiNote != null) LearningLanguage.HINDI.speechLocaleTag else LearningLanguage.ENGLISH.speechLocaleTag
+    val bengaliNote = remember(lessonId) { BengaliLearningCatalog.noteForLesson(lessonId) }
+    val speechLocaleTag = when {
+        hindiNote != null -> LearningLanguage.HINDI.speechLocaleTag
+        bengaliNote != null -> LearningLanguage.BENGALI.speechLocaleTag
+        else -> LearningLanguage.ENGLISH.speechLocaleTag
+    }
     val offlineIds by viewModel.offlineLessonIds.collectAsStateWithLifecycle()
     val isDownloaded = lesson.id in offlineIds
 
@@ -410,13 +424,16 @@ fun LessonDetailScreen(
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Lesson Explanation", style = MaterialTheme.typography.titleMedium, color = Sapphire950)
                     Text(
-                        hindiNote?.explanationFor(appLanguage) ?: lesson.explanation,
+                        hindiNote?.explanationFor(appLanguage)
+                            ?: bengaliNote?.explanationFor(appLanguage)
+                            ?: lesson.explanation,
                         style = MaterialTheme.typography.bodyLarge,
                         color = Sapphire950
                     )
-                    if (hindiNote != null) {
+                    val pronGuide = hindiNote?.pronunciationGuide ?: bengaliNote?.pronunciationGuide
+                    if (pronGuide != null) {
                         Text(
-                            "Pronunciation: ${hindiNote.pronunciationGuide}",
+                            "Pronunciation: $pronGuide",
                             style = MaterialTheme.typography.bodyMedium,
                             color = Teal500
                         )

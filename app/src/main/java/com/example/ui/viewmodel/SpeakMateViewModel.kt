@@ -794,6 +794,11 @@ class SpeakMateViewModel(
                         com.example.core.AppLanguage.HINDI -> "सीखने की भाषा: हिन्दी"
                         com.example.core.AppLanguage.ENGLISH -> "Learning language switched to Hindi (हिन्दी)"
                     }
+                    com.example.core.LearningLanguage.BENGALI -> when (appLang) {
+                        com.example.core.AppLanguage.BENGALI -> "শেখার ভাষা: বাংলা"
+                        com.example.core.AppLanguage.HINDI -> "सीखने की भाषा: বাংলা (व्याख्या हिन्दी में)"
+                        com.example.core.AppLanguage.ENGLISH -> "Learning language switched to Bengali (বাংলা)"
+                    }
                     com.example.core.LearningLanguage.ENGLISH -> when (appLang) {
                         com.example.core.AppLanguage.BENGALI -> "শেখার ভাষা: English (ব্যাখ্যা বাংলায়)"
                         com.example.core.AppLanguage.HINDI -> "सीखने की भाषा: English (व्याख्या हिन्दी में)"
@@ -982,17 +987,22 @@ class SpeakMateViewModel(
         val scenario = _tutorScenario.value
         val learningLang = effectiveLearningLanguage()
         val explanationLang = effectiveAppLanguage()
-        val isHindiLearning = learningLang == com.example.core.LearningLanguage.HINDI
-        val greeting = if (isHindiLearning) {
-            when (scenario) {
+        val greeting = when (learningLang) {
+            com.example.core.LearningLanguage.HINDI -> when (scenario) {
                 "Job interviews" -> "नमस्ते! आपके मॉक इंटरव्यू अभ्यास में स्वागत है। कृपया अपने बारे में थोड़ा बताइए। (Namaste! Apne baare mein thoda bataiye.)"
                 "Travelling" -> "नमस्ते! मान लीजिए हम नई दिल्ली स्टेशन पर हैं। आज आप कहाँ जाना चाहते हैं? (Aaj aap kahan jaana chahte hain?)"
                 "Restaurants" -> "शुभ संध्या! SpeakMate रेस्टोरेंट में आपका स्वागत है। आप क्या ऑर्डर करना चाहेंगे? (Aap kya order karna chahenge?)"
                 "Business English" -> "सुप्रभात! चलिए आज की मीटिंग शुरू करते हैं। इस हफ्ते आप किस काम पर ध्यान दे रहे हैं? (Is hafte aap kis kaam par dhyan de rahe hain?)"
                 else -> "नमस्ते! मैं SpeakMate हूँ, आपका AI हिन्दी ट्यूटर। आपका दिन कैसा चल रहा है? (Aapka din kaisa chal raha hai?)"
             }
-        } else {
-            when (scenario) {
+            com.example.core.LearningLanguage.BENGALI -> when (scenario) {
+                "Job interviews" -> "নমস্কার! আপনার মক ইন্টারভিউ অনুশীলনে স্বাগতম। দয়া করে নিজের সম্পর্কে একটু বলুন। (Nomoshkar! Nijer shomporke ek-tu bolun.)"
+                "Travelling" -> "নমস্কার! ধরুন আমরা হাওড়া স্টেশনে আছি। আজ আপনি কোথায় যেতে চান? (Aaj aapni kothaay jete chaan?)"
+                "Restaurants" -> "শুভ সন্ধ্যা! SpeakMate রেস্টোরেন্টে স্বাগতম। আপনি কী অর্ডার করতে চান? (Aapni ki order korte chaan?)"
+                "Business English" -> "সুপ্রভাত! চলুন আজকের মিটিং শুরু করি। এই সপ্তাহে আপনি কোন কাজে মনোযোগ দিচ্ছেন?"
+                else -> "নমস্কার! আমি SpeakMate, আপনার AI বাংলা টিউটর। আজ আপনার দিনটা কেমন যাচ্ছে? (Aaj aapnaar din-taa kemon jaachhe?)"
+            }
+            com.example.core.LearningLanguage.ENGLISH -> when (scenario) {
                 "Job interviews" -> "Hello! Welcome to your mock interview practice. Tell me a little about yourself and your goals."
                 "Travelling" -> "Hi there! Imagine we just arrived at Heathrow Airport. Where are you traveling today?"
                 "Restaurants" -> "Good evening! Welcome to SpeakMate Bistro. Would you like to see the menu or hear today's specials?"
@@ -1000,27 +1010,35 @@ class SpeakMateViewModel(
                 else -> "Hello! I'm SpeakMate, your AI English tutor. How has your day been so far?"
             }
         }
-        val helperNote = if (isHindiLearning) {
-            when (explanationLang) {
+        val helperNote = when (learningLang) {
+            com.example.core.LearningLanguage.HINDI -> when (explanationLang) {
                 com.example.core.AppLanguage.BENGALI -> "সহজে হিন্দি অনুশীলন শুরু করুন—বাংলায় লিখলেও বা হিন্দিতে বললেও আমি বাংলায় ব্যাখ্যা করব।"
                 com.example.core.AppLanguage.HINDI -> "आसानी से शुरुआत करें—अपने बारे में या अपने दिन के बारे में कुछ वाक्य बोलें।"
                 com.example.core.AppLanguage.ENGLISH -> "Start easily—speak or type in Hindi (or ask in English) and I will explain in English."
             }
-        } else {
-            when (explanationLang) {
+            com.example.core.LearningLanguage.BENGALI -> when (explanationLang) {
+                com.example.core.AppLanguage.BENGALI -> "সহজে বাংলা অনুশীলন শুরু করুন—আপনার দিনটি কেমন যাচ্ছে তা লিখুন বা বলুন।"
+                com.example.core.AppLanguage.HINDI -> "आसानी से बांग्ला अभ्यास शुरू करें—हिन्दी में पूछें या बांग्ला में बोलें, मैं हिन्दी में समझाऊँगा।"
+                com.example.core.AppLanguage.ENGLISH -> "Start easily—speak or type in Bengali (or ask in English) and I will explain in English."
+            }
+            com.example.core.LearningLanguage.ENGLISH -> when (explanationLang) {
                 com.example.core.AppLanguage.BENGALI -> "সহজে শুরু করুন—আপনার নিজের সম্পর্কে বা আজকের দিনটি কেমন যাচ্ছে বলুন।"
                 com.example.core.AppLanguage.HINDI -> "आसानी से शुरू करें—अपने बारे में या आज के दिन के बारे में अंग्रेजी में बताएं।"
                 com.example.core.AppLanguage.ENGLISH -> "Start easily—tell me about yourself or how your day is going."
             }
         }
-        val suggestions = if (isHindiLearning) {
-            listOf(
+        val suggestions = when (learningLang) {
+            com.example.core.LearningLanguage.HINDI -> listOf(
                 "मेरा दिन बहुत अच्छा रहा! (Mera din bahut accha raha!)",
                 "मैं हिन्दी बोलना सीख रहा हूँ। (Main Hindi bolna seekh raha hoon.)",
                 "क्या हम बाज़ार में बातचीत का अभ्यास कर सकते हैं?"
             )
-        } else {
-            listOf(
+            com.example.core.LearningLanguage.BENGALI -> listOf(
+                "আজ আমার দিনটা খুব ভালো কেটেছে! (Aaj aamaar din-taa khub bhaalo ketechhe!)",
+                "আমি বাংলা বলতে শিখছি। (Aami Bangla bolte shikh-chhi.)",
+                "আমরা কি বাজারে কথোপকথন অনুশীলন করতে পারি?"
+            )
+            com.example.core.LearningLanguage.ENGLISH -> listOf(
                 "My day has been productive so far!",
                 "I'm a bit tired, but excited to practice English.",
                 "Can we practice polite conversation?"
@@ -1291,16 +1309,20 @@ class SpeakMateViewModel(
         val current = _voiceCallState.value
         val activeScenario = scenarioOverride?.takeIf { it.isNotBlank() } ?: _tutorScenario.value
         val persona = current.selectedPersona
-        val isHindiLearning = effectiveLearningLanguage() == com.example.core.LearningLanguage.HINDI
-        val greeting = if (isHindiLearning) {
-            when (activeScenario) {
+        val greeting = when (effectiveLearningLanguage()) {
+            com.example.core.LearningLanguage.HINDI -> when (activeScenario) {
                 "Job interviews" -> "नमस्ते! मैं ${persona.displayName} हूँ। क्या आप मॉक इंटरव्यू के लिए तैयार हैं? अपने बारे में थोड़ा बताइए।"
                 "Travelling" -> "नमस्ते! मैं ${persona.displayName} हूँ। आप अगली बार कहाँ घूमने जाना चाहते हैं?"
                 "Business English" -> "नमस्ते! मैं ${persona.displayName} हूँ। आज आप काम या पढ़ाई में किस चीज़ पर ध्यान दे रहे हैं?"
                 else -> "नमस्ते! मैं ${persona.displayName} हूँ, आपका हिन्दी प्रैक्टिस पार्टनर। आज आपका दिन कैसा चल रहा है?"
             }
-        } else {
-            when (activeScenario) {
+            com.example.core.LearningLanguage.BENGALI -> when (activeScenario) {
+                "Job interviews" -> "নমস্কার! আমি ${persona.displayName}। আপনি কি মক ইন্টারভিউয়ের জন্য প্রস্তুত? নিজের সম্পর্কে একটু বলুন।"
+                "Travelling" -> "নমস্কার! আমি ${persona.displayName}। এরপর আপনি কোথায় ঘুরতে যেতে চান?"
+                "Business English" -> "নমস্কার! আমি ${persona.displayName}। আজ কাজ বা পড়াশোনায় কোন বিষয়ে মনোযোগ দিচ্ছেন?"
+                else -> "নমস্কার! আমি ${persona.displayName}, আপনার বাংলা প্র্যাকটিস পার্টনার। আজ আপনার দিনটা কেমন যাচ্ছে?"
+            }
+            com.example.core.LearningLanguage.ENGLISH -> when (activeScenario) {
                 "Job interviews" -> "Hi, I'm ${persona.displayName}! Ready for a quick mock interview? Tell me a bit about yourself."
                 "Travelling" -> "Hey, I'm ${persona.displayName}! Where are you hoping to travel next?"
                 "Business English" -> "Hi, I'm ${persona.displayName}! What are you focusing on at work or college today?"
@@ -1858,7 +1880,7 @@ class SpeakMateViewModel(
             AnimatedTutorLanguageMode.ENGLISH_ONLY ->
                 "I'd like to practice English to English."
             AnimatedTutorLanguageMode.LEARN_BENGALI ->
-                "Please teach me the Bengali language and natural daily Bengali replies!"
+                "Please teach me spoken Bengali (বাংলা) with explanations in $explanationLang!"
             AnimatedTutorLanguageMode.LEARN_HINDI ->
                 "Please teach me spoken Hindi (हिन्दी) with explanations in $explanationLang!"
             else ->
@@ -1950,11 +1972,12 @@ class SpeakMateViewModel(
                 val learningLang = when (langMode) {
                     AnimatedTutorLanguageMode.LEARN_HINDI -> "Hindi"
                     AnimatedTutorLanguageMode.ENGLISH_ONLY -> "English"
-                    AnimatedTutorLanguageMode.LEARN_BENGALI -> "English"
+                    AnimatedTutorLanguageMode.LEARN_BENGALI -> "Bengali"
                     else -> effectiveLearningLanguageName()
                 }
                 val nativeLang = when (langMode) {
-                    AnimatedTutorLanguageMode.LEARN_HINDI -> effectiveAiLanguageName(profile)
+                    AnimatedTutorLanguageMode.LEARN_HINDI,
+                    AnimatedTutorLanguageMode.LEARN_BENGALI -> effectiveAiLanguageName(profile)
                     else -> langMode?.nativeLanguageName ?: effectiveAiLanguageName(profile)
                 }
                 val englishOnly = langMode == AnimatedTutorLanguageMode.ENGLISH_ONLY
@@ -2068,10 +2091,10 @@ class SpeakMateViewModel(
         val fastMode = _animatedTutorState.value.fastMode
         val hasBn = containsBengaliScript(spoken)
         val hasHi = com.example.voice.containsDevanagariScript(spoken)
-        val learningLangName = if (_animatedTutorState.value.languageMode == AnimatedTutorLanguageMode.LEARN_HINDI) {
-            "Hindi"
-        } else {
-            effectiveLearningLanguageName()
+        val learningLangName = when (_animatedTutorState.value.languageMode) {
+            AnimatedTutorLanguageMode.LEARN_HINDI -> "Hindi"
+            AnimatedTutorLanguageMode.LEARN_BENGALI -> "Bengali"
+            else -> effectiveLearningLanguageName()
         }
         val forceGeminiForMissingLocalScript =
             ((hasBn && !voiceEngine.isBengaliTtsAvailable) || (hasHi && !voiceEngine.isHindiTtsAvailable)) &&
@@ -2397,8 +2420,7 @@ class SpeakMateViewModel(
             _wordLookupState.value = AiTaskState.Error(requireSubscriptionMessage())
             return
         }
-        val isHindiLearning = effectiveLearningLanguage() == com.example.core.LearningLanguage.HINDI
-        if (!isHindiLearning) {
+        if (effectiveLearningLanguage() == com.example.core.LearningLanguage.ENGLISH) {
             val localHit = VocabularyCatalog.quickLookupDictionary[clean.lowercase(Locale.US)]
             if (localHit != null) {
                 _wordLookupState.value = AiTaskState.Success(

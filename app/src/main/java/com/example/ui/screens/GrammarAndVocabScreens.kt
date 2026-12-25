@@ -58,6 +58,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.AppLanguage
 import com.example.core.CompactLearningLanguageRow
 import com.example.core.LearningLanguage
+import com.example.data.curriculum.BengaliLearningCatalog
 import com.example.data.curriculum.GrammarCatalog
 import com.example.data.curriculum.HindiLearningCatalog
 import com.example.data.curriculum.VocabItem
@@ -102,11 +103,15 @@ fun GrammarMasterScreen(
     val appLanguage = remember(prefs.appLanguage) {
         if (prefs.appLanguage.isNotBlank()) AppLanguage.fromCode(prefs.appLanguage) else viewModel.effectiveAppLanguage()
     }
-    val isHindiMode = learningLanguage == LearningLanguage.HINDI
-    val topics = if (isHindiMode) HindiLearningCatalog.grammarTopics else GrammarCatalog.topics
+    val topics = when (learningLanguage) {
+        LearningLanguage.HINDI -> HindiLearningCatalog.grammarTopics
+        LearningLanguage.BENGALI -> BengaliLearningCatalog.grammarTopics
+        LearningLanguage.ENGLISH -> GrammarCatalog.topics
+    }
     val safeTopicIdx = selectedTopicIndex.coerceIn(0, topics.lastIndex)
     val activeTopic = topics[safeTopicIdx]
     val activeHindiDetail = HindiLearningCatalog.grammarDetailsMap[activeTopic.id]
+    val activeBengaliDetail = BengaliLearningCatalog.grammarDetailsMap[activeTopic.id]
     val customTopics = (customGrammarState as? UiState.Success<List<CustomGrammar>>)?.data.orEmpty()
 
     LazyColumn(
@@ -128,14 +133,18 @@ fun GrammarMasterScreen(
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                if (isHindiMode) "Hindi Grammar Lab (${topics.size} Core Topics)" else "Grammar Master (16 Core Topics)",
+                when (learningLanguage) {
+                    LearningLanguage.HINDI -> "Hindi Grammar Lab (${topics.size} Core Topics)"
+                    LearningLanguage.BENGALI -> "Bengali Grammar Lab (${topics.size} Core Topics)"
+                    LearningLanguage.ENGLISH -> "Grammar Master (16 Core Topics)"
+                },
                 style = MaterialTheme.typography.headlineMedium
             )
             Text(
-                if (isHindiMode) {
-                    "SOV order, gender agreement, postpositions, ने past rule, and tenses with ${appLanguage.nativeLabel} explanations."
-                } else {
-                    "English + বাংলা explanations, interactive practice checks, MCQ drills, and AI Grammar Assistant."
+                when (learningLanguage) {
+                    LearningLanguage.HINDI -> "SOV order, gender agreement, postpositions, ने past rule, and tenses with ${appLanguage.nativeLabel} explanations."
+                    LearningLanguage.BENGALI -> "SOV order, আপনি/তুমি/তুই honorifics, বিভক্তি, classifiers, and tenses with ${appLanguage.nativeLabel} explanations."
+                    LearningLanguage.ENGLISH -> "English + বাংলা explanations, interactive practice checks, MCQ drills, and AI Grammar Assistant."
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -168,7 +177,12 @@ fun GrammarMasterScreen(
                         Text(activeTopic.title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                         ClayPillBadge(text = activeTopic.cefrLevel, accentColor = Teal500)
                     }
-                    Text(activeHindiDetail?.explanationFor(appLanguage) ?: activeTopic.simpleExplanation, style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        activeHindiDetail?.explanationFor(appLanguage)
+                            ?: activeBengaliDetail?.explanationFor(appLanguage)
+                            ?: activeTopic.simpleExplanation,
+                        style = MaterialTheme.typography.bodyLarge
+                    )
                     ClayCard(
                         containerColor = ClayMintPastel,
                         cornerRadius = 18.dp,
@@ -400,16 +414,15 @@ fun VocabularyBuilderScreen(
     val appLanguage = remember(prefs.appLanguage) {
         if (prefs.appLanguage.isNotBlank()) AppLanguage.fromCode(prefs.appLanguage) else viewModel.effectiveAppLanguage()
     }
-    val isHindiMode = learningLanguage == LearningLanguage.HINDI
     val savedWords = (savedWordsState as? UiState.Success<List<SavedWord>>)?.data.orEmpty()
     val customVocab = (customVocabState as? UiState.Success<List<CustomVocabulary>>)?.data.orEmpty()
     val savedSet = savedWords.map { it.word.lowercase() }.toSet()
 
     val allCatalogWords = remember(customVocab, learningLanguage, appLanguage) {
-        val base = if (isHindiMode) {
-            HindiLearningCatalog.vocabulary.map { it.toVocabItem(appLanguage) }
-        } else {
-            VocabularyCatalog.items
+        val base = when (learningLanguage) {
+            LearningLanguage.HINDI -> HindiLearningCatalog.vocabulary.map { it.toVocabItem(appLanguage) }
+            LearningLanguage.BENGALI -> BengaliLearningCatalog.vocabulary.map { it.toVocabItem(appLanguage) }
+            LearningLanguage.ENGLISH -> VocabularyCatalog.items
         }
         base + customVocab.map { cv ->
             VocabItem(
@@ -469,7 +482,15 @@ fun VocabularyBuilderScreen(
                         OutlinedTextField(
                             value = searchQuery,
                             onValueChange = { searchQuery = it },
-                            label = { Text(if (isHindiMode) "Search Hindi, Roman, বাংলা or category..." else "Search English, বাংলা or category...") },
+                            label = {
+                                Text(
+                                    when (learningLanguage) {
+                                        LearningLanguage.HINDI -> "Search Hindi, Roman, বাংলা or category..."
+                                        LearningLanguage.BENGALI -> "Search বাংলা, Roman, English, हिन्दी or category..."
+                                        LearningLanguage.ENGLISH -> "Search English, বাংলা or category..."
+                                    }
+                                )
+                            },
                             singleLine = true,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -644,64 +665,122 @@ fun VocabularyBuilderScreen(
             }
 
             else -> {
-                if (isHindiMode) {
-                    LazyColumn(
-                        contentPadding = PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        item {
-                            Text("Hindi Translation & Vocabulary Practice", style = MaterialTheme.typography.titleLarge)
-                            Text(
-                                "Translate everyday phrases into natural Hindi with explanations in ${appLanguage.nativeLabel}.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        items(HindiLearningCatalog.translationExercises, key = { it.id }) { ex ->
-                            var chosenIdx by remember(ex.id) { mutableIntStateOf(-1) }
-                            var checked by remember(ex.id) { mutableStateOf(false) }
-                            ClayCard(Modifier.fillMaxWidth(), cornerRadius = 22.dp, shadowElevation = 8.dp) {
-                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    ClayPillBadge(text = ex.cefrLevel, accentColor = Teal500)
-                                    Text(ex.promptFor(appLanguage), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                    ex.optionsDevanagari.forEachIndexed { oIdx, opt ->
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .clickable {
+                when (learningLanguage) {
+                    LearningLanguage.HINDI -> {
+                        LazyColumn(
+                            contentPadding = PaddingValues(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            item {
+                                Text("Hindi Translation & Vocabulary Practice", style = MaterialTheme.typography.titleLarge)
+                                Text(
+                                    "Translate everyday phrases into natural Hindi with explanations in ${appLanguage.nativeLabel}.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            items(HindiLearningCatalog.translationExercises, key = { it.id }) { ex ->
+                                var chosenIdx by remember(ex.id) { mutableIntStateOf(-1) }
+                                var checked by remember(ex.id) { mutableStateOf(false) }
+                                ClayCard(Modifier.fillMaxWidth(), cornerRadius = 22.dp, shadowElevation = 8.dp) {
+                                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        ClayPillBadge(text = ex.cefrLevel, accentColor = Teal500)
+                                        Text(ex.promptFor(appLanguage), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                        ex.optionsDevanagari.forEachIndexed { oIdx, opt ->
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .clickable {
+                                                        chosenIdx = oIdx
+                                                        checked = false
+                                                    }
+                                                    .padding(vertical = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                RadioButton(selected = chosenIdx == oIdx, onClick = {
                                                     chosenIdx = oIdx
                                                     checked = false
-                                                }
-                                                .padding(vertical = 4.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            RadioButton(selected = chosenIdx == oIdx, onClick = {
-                                                chosenIdx = oIdx
-                                                checked = false
-                                            })
-                                            Text(opt, style = MaterialTheme.typography.bodyLarge)
+                                                })
+                                                Text(opt, style = MaterialTheme.typography.bodyLarge)
+                                            }
                                         }
-                                    }
-                                    Button(onClick = { checked = true }, enabled = chosenIdx != -1) {
-                                        Text("Check Translation")
-                                    }
-                                    if (checked) {
-                                        val ok = chosenIdx == ex.correctIndex
-                                        Text(
-                                            text = (if (ok) "Correct! " else "Correct answer: ${ex.targetDevanagari} (${ex.targetRoman}). ") + ex.explanationFor(appLanguage),
-                                            color = if (ok) Emerald500 else Coral500,
-                                            style = MaterialTheme.typography.bodyMedium
-                                        )
+                                        Button(onClick = { checked = true }, enabled = chosenIdx != -1) {
+                                            Text("Check Translation")
+                                        }
+                                        if (checked) {
+                                            val ok = chosenIdx == ex.correctIndex
+                                            Text(
+                                                text = (if (ok) "Correct! " else "Correct answer: ${ex.targetDevanagari} (${ex.targetRoman}). ") + ex.explanationFor(appLanguage),
+                                                color = if (ok) Emerald500 else Coral500,
+                                                style = MaterialTheme.typography.bodyMedium
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                } else {
-                    VocabQuickQuiz(allCatalogWords, onScoreSaved = { correct, total ->
-                        viewModel.submitAssessmentResult("VOCABULARY", "Vocabulary Builder Quick Quiz", correct, total, 45)
-                    })
+                    LearningLanguage.BENGALI -> {
+                        LazyColumn(
+                            contentPadding = PaddingValues(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            item {
+                                Text("Bengali Translation & Vocabulary Practice", style = MaterialTheme.typography.titleLarge)
+                                Text(
+                                    "Translate everyday phrases into natural Bengali (বাংলা) with explanations in ${appLanguage.nativeLabel}.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            items(BengaliLearningCatalog.translationExercises, key = { it.id }) { ex ->
+                                var chosenIdx by remember(ex.id) { mutableIntStateOf(-1) }
+                                var checked by remember(ex.id) { mutableStateOf(false) }
+                                ClayCard(Modifier.fillMaxWidth(), cornerRadius = 22.dp, shadowElevation = 8.dp) {
+                                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        ClayPillBadge(text = ex.cefrLevel, accentColor = Teal500)
+                                        Text(ex.promptFor(appLanguage), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                        ex.optionsBengali.forEachIndexed { oIdx, opt ->
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .clickable {
+                                                        chosenIdx = oIdx
+                                                        checked = false
+                                                    }
+                                                    .padding(vertical = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                RadioButton(selected = chosenIdx == oIdx, onClick = {
+                                                    chosenIdx = oIdx
+                                                    checked = false
+                                                })
+                                                Text(opt, style = MaterialTheme.typography.bodyLarge)
+                                            }
+                                        }
+                                        Button(onClick = { checked = true }, enabled = chosenIdx != -1) {
+                                            Text("Check Translation")
+                                        }
+                                        if (checked) {
+                                            val ok = chosenIdx == ex.correctIndex
+                                            Text(
+                                                text = (if (ok) "Correct! " else "Correct answer: ${ex.targetBengali} (${ex.targetRoman}). ") + ex.explanationFor(appLanguage),
+                                                color = if (ok) Emerald500 else Coral500,
+                                                style = MaterialTheme.typography.bodyMedium
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    LearningLanguage.ENGLISH -> {
+                        VocabQuickQuiz(allCatalogWords, onScoreSaved = { correct, total ->
+                            viewModel.submitAssessmentResult("VOCABULARY", "Vocabulary Builder Quick Quiz", correct, total, 45)
+                        })
+                    }
                 }
             }
         }
