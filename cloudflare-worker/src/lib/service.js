@@ -1080,6 +1080,15 @@ export function createPaymentService({
       }
 
       const payload = req.body || {};
+      if (payload.is_test === true) {
+        res.status(200).json({
+          status: "test_event_ignored",
+          is_test: true,
+          order_id: safeString(payload.order_id, 64)
+        });
+        return;
+      }
+
       const eventName = safeString(payload.event, 60).toLowerCase();
       if (eventName !== "payment.success") {
         res.status(200).json({ status: "ignored" });

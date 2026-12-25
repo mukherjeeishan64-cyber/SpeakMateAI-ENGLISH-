@@ -3,7 +3,9 @@ package com.example.data.model
 import androidx.annotation.Keep
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
+import com.google.firebase.firestore.Exclude
 import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.PropertyName
 import com.google.firebase.firestore.ServerTimestamp
 
 enum class AccessRole {
@@ -287,20 +289,31 @@ data class SubscriptionPlan(
     val benefits: List<String> = emptyList(),
     val fairUseDailyAiLimit: Long = 200L,
     val sortOrder: Long = 0L,
-    @get:com.google.firebase.firestore.PropertyName("isTrial")
-    @field:com.google.firebase.firestore.PropertyName("isTrial")
+    @get:PropertyName("isTrial")
+    @field:PropertyName("isTrial")
     val isTrial: Boolean = false,
     val published: Boolean? = null,
     val active: Boolean = true,
     @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+    @get:PropertyName("isPublished")
+    @field:PropertyName("isPublished")
+    val isPublishedFlag: Boolean? = null
 ) {
+    /**
+     * Effective publication state. Fails closed if any of Firestore `isPublished`,
+     * `published`, or legacy `active` (when `published` is absent) is explicitly false.
+     * Excluded from Firestore bean mapping to avoid colliding with `getPublished()`.
+     */
+    @get:Exclude
     val isPublished: Boolean
-        get() = published ?: active
+        get() = (isPublishedFlag ?: true) && (published ?: active)
 
+    @get:Exclude
     val effectiveFeatures: List<String>
         get() = features.ifEmpty { benefits }
 
+    @get:Exclude
     val isTrialPlan: Boolean
         get() = isTrial || tier.equals("TRIAL_1DAY", ignoreCase = true)
 }

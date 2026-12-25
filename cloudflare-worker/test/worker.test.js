@@ -690,3 +690,175 @@ test("Admin update mirrors both subscriptions and user_subscriptions without res
   assert.equal(db.store.get("user_subscriptions/user1").data.status, "revoked");
   assert.equal(db.store.get("user_subscriptions/user1").data.trialUsed, true);
 });
+
+test("FamGateway webhook separates synthetic is_test events from real orders while keeping HMAC, 404, amount, and idempotency strict", async () => {
+  const now = Date.UTC(2026, 11, 24, 12, 0, 0);
+  const { app, env, db } = makeSuite({
+    nowMs: now,
+    initial: {
+      "users/user1": { username: "Ishan", premiumActive: false, subscriptionTier: "NONE" },
+      "payment_orders/FG_REAL_PENDING": {
+        orderId: "FG_REAL_PENDING",
+        uid: "user1",
+        planId: "monthly",
+        planName: "Monthly Premium",
+        tier: "PREMIUM_MONTHLY",
+        amountInr: 99,
+        payableAmountInr: 99.03,
+        durationDays: 30,
+        fairUseDailyAiLimit: 250,
+        status: "PENDING"
+      }
+    }
+  });
+
+  const sign = (raw) => computeHmacSha256Hex(utf8ToBytes(raw), env.FAMGATEWAY_API_KEY);
+  const storeCountBefore = db.store.size;
+
+  const syntheticPayload = JSON.stringify({
+    event: "payment.success",
+    order_id: "TEST-6B2DE168EB697",
+    amount: "100.00",
+    payable_amount: "100.00",
+    status: "success",
+    transaction_id: "TEST_TXN_6B2DE168EB69F",
+    utr: "884102246997",
+    sender_name: "FamGateway Tester",
+    payment_time: "25-12-2026 08:52:16",
+    timestamp: 1798168936,
+    is_test: true
+  });
+
+  // 1. Unsigned / bad signature synthetic test event MUST still be rejected with 401
+  const unsignedTestRes = await app.fetch(
+    new Request("https://worker.test/api/payments/famgateway/webhook", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-famgateway-signature": "00".repeat(32) },
+      body: syntheticPayload
+    }),
+    env
+  );
+  assert.equal(unsignedTestRes.status, 401);
+  assert.equal(db.store.size, storeCountBefore);
+
+  // 2. Signed synthetic test event returns 200 test_event_ignored with zero Firestore writes
+  const testSig = await sign(syntheticPayload);
+  const signedTestRes = await app.fetch(
+    new Request("https://worker.test/api/payments/famgateway/webhook", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-famgateway-signature": testSig },
+      body: syntheticPayload
+    }),
+    env
+  );
+  assert.equal(signedTestRes.status, 200);
+  const signedTestBody = await signedTestRes.json();
+  assert.equal(signedTestBody.status, "test_event_ignored");
+  assert.equal(signedTestBody.is_test, true);
+  assert.equal(signedTestBody.order_id, "TEST-6B2DE168EB697");
+  assert.equal(db.store.size, storeCountBefore);
+  assert.equal(db.store.get("subscriptions/user1"), undefined);
+
+  // 3. Signed synthetic test event targeting a REAL pending order ID must NOT activate or mark PAID
+  const spoofedPendingTest = JSON.stringify({
+    event: "payment.success",
+    order_id: "FG_REAL_PENDING",
+    amount: "99.00",
+    payable_amount: "99.03",
+    utr: "TEST_UTR_0001",
+    is_test: true
+  });
+  const spoofedTestRes = await app.fetch(
+    new Request("https://worker.test/famgatewayWebhook", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-famgateway-signature": await sign(spoofedPendingTest) },
+      body: spoofedPendingTest
+    }),
+    env
+  );
+  assert.equal(spoofedTestRes.status, 200);
+  assert.equal((await spoofedTestRes.json()).status, "test_event_ignored");
+  assert.equal(db.store.get("payment_orders/FG_REAL_PENDING").data.status, "PENDING");
+  assert.equal(db.store.get("users/user1").data.premiumActive, false);
+
+  // 4. Signed non-test event for unknown order still returns 404 order_not_found
+  const unknownRealPayload = JSON.stringify({
+    event: "payment.success",
+    order_id: "FG_UNKNOWN_999",
+    amount: "99.00",
+    payable_amount: "99.00",
+    utr: "UTR_UNKNOWN_999"
+  });
+  const unknownRes = await app.fetch(
+    new Request("https://worker.test/api/payments/famgateway/webhook", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-famgateway-signature": await sign(unknownRealPayload) },
+      body: unknownRealPayload
+    }),
+    env
+  );
+  assert.equal(unknownRes.status, 404);
+  assert.equal((await unknownRes.json()).status, "order_not_found");
+  assert.equal(db.store.size, storeCountBefore);
+
+  // 5. Signed real event with wrong amount returns 409 and does NOT activate subscription
+  const badAmountPayload = JSON.stringify({
+    event: "payment.success",
+    order_id: "FG_REAL_PENDING",
+    amount: "99.00",
+    payable_amount: "99.01",
+    utr: "UTR_BAD_AMT"
+  });
+  const badAmountRes = await app.fetch(
+    new Request("https://worker.test/api/payments/famgateway/webhook", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-famgateway-signature": await sign(badAmountPayload) },
+      body: badAmountPayload
+    }),
+    env
+  );
+  assert.equal(badAmountRes.status, 409);
+  assert.equal((await badAmountRes.json()).status, "amount_mismatch");
+  assert.equal(db.store.get("payment_orders/FG_REAL_PENDING").data.status, "PENDING");
+  assert.equal(db.store.get("users/user1").data.premiumActive, false);
+
+  // 6. Signed real event with matching payable amount transitions PENDING -> PAID and activates subscription
+  const realPayload = JSON.stringify({
+    event: "payment.success",
+    order_id: "FG_REAL_PENDING",
+    amount: "99.00",
+    payable_amount: "99.03",
+    utr: "UTR_REAL_20261224",
+    transaction_id: "TXN_REAL_01",
+    sender_name: "Ishan"
+  });
+  const realSig = await sign(realPayload);
+  const realRes = await app.fetch(
+    new Request("https://worker.test/api/payments/famgateway/webhook", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-famgateway-signature": realSig },
+      body: realPayload
+    }),
+    env
+  );
+  assert.equal(realRes.status, 200);
+  assert.equal((await realRes.json()).status, "fulfilled");
+  assert.equal(db.store.get("payment_orders/FG_REAL_PENDING").data.status, "PAID");
+  assert.equal(db.store.get("subscriptions/user1").data.active, true);
+  assert.equal(db.store.get("user_subscriptions/user1").data.status, "active");
+  assert.equal(db.store.get("users/user1").data.premiumActive, true);
+  assert.equal(db.store.get("payment_transactions/utr_UTR_REAL_20261224").data.status, "PAID");
+
+  // 7. Duplicate real webhook delivery is idempotent (already_processed)
+  const dupRes = await app.fetch(
+    new Request("https://worker.test/famgatewayWebhook", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-famgateway-signature": realSig },
+      body: realPayload
+    }),
+    env
+  );
+  assert.equal(dupRes.status, 200);
+  assert.equal((await dupRes.json()).status, "already_processed");
+});
+
