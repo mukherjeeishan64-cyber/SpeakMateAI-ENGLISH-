@@ -25,6 +25,9 @@ export const DEFAULT_SITE_DATA = {
   targetAndroid: "Android 16 (API 36)",
   sha256Checksum: "",
   apkDownloadUrl: "",
+  minimumSupportedVersionCode: 1,
+  forceUpdate: false,
+  published: false,
 
   supportEmail: "ishanmukherjee60@gmail.com",
   websiteBrand: "SpeakMate AI Official",

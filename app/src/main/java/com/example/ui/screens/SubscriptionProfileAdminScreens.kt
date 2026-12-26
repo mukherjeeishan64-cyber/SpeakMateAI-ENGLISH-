@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.ReportProblem
 import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.Icon
@@ -295,7 +296,8 @@ fun ProfileSettingsScreen(
     onOpenSubscription: () -> Unit,
     onOpenAdmin: () -> Unit,
     modifier: Modifier = Modifier,
-    selectedLanguage: AppLanguage? = null
+    selectedLanguage: AppLanguage? = null,
+    onCheckForUpdates: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -662,6 +664,23 @@ fun ProfileSettingsScreen(
             ClayCard(Modifier.fillMaxWidth(), cornerRadius = 24.dp, shadowElevation = 9.dp) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(stringResource(R.string.settings_account_privacy), style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        stringResource(R.string.settings_installed_version, com.example.BuildConfig.VERSION_NAME),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (onCheckForUpdates != null) {
+                        ClayButton(
+                            text = stringResource(R.string.settings_check_updates),
+                            icon = Icons.Default.Refresh,
+                            containerColor = Teal500,
+                            contentColor = Color.White,
+                            onClick = onCheckForUpdates,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("check_for_updates_button")
+                        )
+                    }
                     ClayButton(
                         text = stringResource(R.string.settings_export_data),
                         icon = Icons.Default.Download,

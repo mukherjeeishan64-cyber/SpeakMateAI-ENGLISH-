@@ -34,7 +34,9 @@ export const ROUTE_KEYS = Object.freeze([
   "/ai/tts",
   "/gamification/record-activity",
   "/gamification/sync-leaderboard",
-  "/account/delete"
+  "/account/delete",
+  "/app-update.json",
+  "/api/app-update"
 ]);
 
 const KNOWN_ROUTES = new Set(ROUTE_KEYS);
@@ -53,7 +55,12 @@ function isAiRoute(pathname) {
 }
 
 function isFirebaseOnlyRoute(pathname) {
-  return pathname.startsWith("/gamification/") || pathname.startsWith("/account/");
+  return (
+    pathname.startsWith("/gamification/") ||
+    pathname.startsWith("/account/") ||
+    pathname === "/app-update.json" ||
+    pathname === "/api/app-update"
+  );
 }
 
 function isPaymentMutationRoute(pathname) {

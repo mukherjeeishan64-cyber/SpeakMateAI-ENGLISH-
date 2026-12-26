@@ -42,10 +42,11 @@ self.addEventListener("fetch", (event) => {
   if (req.method !== "GET") return;
 
   const url = new URL(req.url);
-  // Never intercept cross-origin, Firebase Hosting reserved endpoints, or APK downloads
+  // Never intercept cross-origin, Firebase Hosting reserved endpoints, update JSON, or APK downloads
   if (
     url.origin !== self.location.origin ||
     url.pathname.toLowerCase().endsWith(".apk") ||
+    url.pathname.toLowerCase().endsWith("/app-update.json") ||
     url.pathname.includes("/__/")
   ) {
     return;

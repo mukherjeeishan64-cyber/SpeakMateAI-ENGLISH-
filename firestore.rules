@@ -702,6 +702,10 @@ service cloud.firestore {
              (!('screenshots' in data) || isScreenshotList6(data.screenshots, data.screenshots.size())) &&
              (!('faqs' in data) || isFaqList8(data.faqs, data.faqs.size())) &&
              (!('legal' in data) || isValidLegalMap(data.legal)) &&
+             (!('packageName' in data) || (data.packageName is string && data.packageName.size() >= 3 && data.packageName.size() <= 120)) &&
+             (!('minimumSupportedVersionCode' in data) || (data.minimumSupportedVersionCode is int && data.minimumSupportedVersionCode >= 1 && data.minimumSupportedVersionCode <= 1000000)) &&
+             (!('forceUpdate' in data) || data.forceUpdate is bool) &&
+             (!('published' in data) || data.published is bool) &&
              data.updatedBy == request.auth.uid &&
              data.updatedAt == request.time;
     }

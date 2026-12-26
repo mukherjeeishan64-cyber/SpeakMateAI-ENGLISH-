@@ -13,6 +13,8 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import com.example.core.AppLanguage
 import com.example.core.AppLocaleHelper
+import com.example.update.AppUpdateController
+import com.example.update.AppUpdateDialog
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -306,10 +308,20 @@ private fun SpeakMateRoot(
     var autoSignInAttempted by rememberSaveable { mutableStateOf(false) }
     var hasNotifPermission by remember { mutableStateOf(checkNotificationPermission()) }
 
-    DisposableEffect(lifecycleOwner) {
+    val updateController = remember(context) {
+        AppUpdateController(context = context.applicationContext, scope = scope)
+    }
+    val updateUiState by updateController.uiState.collectAsStateWithLifecycle()
+
+    LaunchedEffect(updateController) {
+        updateController.checkForUpdates(force = false, showUpToDateFeedback = false)
+    }
+
+    DisposableEffect(lifecycleOwner, updateController) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 hasNotifPermission = checkNotificationPermission()
+                updateController.onAppResumed()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -418,10 +430,24 @@ private fun SpeakMateRoot(
                     activeLanguage = activeLanguage,
                     hasNotifPermission = hasNotifPermission,
                     fallbackUsername = user.displayName.orEmpty(),
-                    fallbackPhoto = user.photoUrl?.toString().orEmpty()
+                    fallbackPhoto = user.photoUrl?.toString().orEmpty(),
+                    onCheckForUpdates = {
+                        updateController.checkForUpdates(force = true, showUpToDateFeedback = true)
+                    }
                 )
             }
         }
+    }
+
+    if (!showSplash) {
+        AppUpdateDialog(
+            state = updateUiState,
+            onUpdateNow = { updateController.startDownload() },
+            onLater = { updateController.onLater() },
+            onRetry = { updateController.retry() },
+            onOpenSettings = { updateController.openUnknownSourcesSettings() },
+            onInstallNow = { updateController.launchPendingInstaller() }
+        )
     }
 }
 
@@ -434,7 +460,8 @@ private fun SpeakMateAuthenticatedApp(
     activeLanguage: AppLanguage,
     hasNotifPermission: Boolean,
     fallbackUsername: String,
-    fallbackPhoto: String
+    fallbackPhoto: String,
+    onCheckForUpdates: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -546,7 +573,8 @@ private fun SpeakMateAuthenticatedApp(
                     snackbarHostState = snackbarHostState,
                     onSignOut = {
                         signOut(credentialManager = credentialManager, scope = scope)
-                    }
+                    },
+                    onCheckForUpdates = onCheckForUpdates
                 )
             } else if (profile != null && !profile.onboardingDone) {
                 ProfileSetupAndPlacementScreen(
@@ -1030,7 +1058,8 @@ private fun SpeakMateAuthenticatedApp(
                                                 navController.navigate(Route.AdminDashboard) {
                                                     launchSingleTop = true
                                                 }
-                                            }
+                                            },
+                                            onCheckForUpdates = onCheckForUpdates
                                         )
                                     }
                                     composable<Route.AdminDashboard> {
@@ -1053,7 +1082,8 @@ private fun SpeakMatePaywallShell(
     adManager: AdManager,
     activeLanguage: AppLanguage,
     snackbarHostState: SnackbarHostState,
-    onSignOut: () -> Unit
+    onSignOut: () -> Unit,
+    onCheckForUpdates: () -> Unit = {}
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Paywall / Plans, 1 = Profile & Support
     var showPlans by rememberSaveable { mutableStateOf(false) }
@@ -1180,7 +1210,8 @@ private fun SpeakMatePaywallShell(
                                 showPlans = true
                                 selectedTab = 0
                             },
-                            onOpenAdmin = { }
+                            onOpenAdmin = { },
+                            onCheckForUpdates = onCheckForUpdates
                         )
                     }
                 }

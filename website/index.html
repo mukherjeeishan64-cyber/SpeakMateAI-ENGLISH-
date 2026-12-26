@@ -701,9 +701,26 @@
                 <label for="adm-sha256">SHA-256 Checksum (optional)</label>
                 <input id="adm-sha256" type="text" maxlength="128" placeholder="64-character hex digest" />
               </div>
+              <div class="field">
+                <label for="adm-minSupportedVersionCode">Minimum Supported Version Code</label>
+                <input id="adm-minSupportedVersionCode" type="number" min="1" value="1" />
+              </div>
+              <div class="field" style="display:flex;align-items:center;gap:10px;padding-top:22px">
+                <input id="adm-published" type="checkbox" style="width:20px;height:20px;accent-color:#0EA597" />
+                <label for="adm-published" style="margin:0;cursor:pointer">Publish Update to Installed Apps</label>
+              </div>
+              <div class="field full" style="display:flex;align-items:center;gap:10px">
+                <input id="adm-forceUpdate" type="checkbox" style="width:20px;height:20px;accent-color:#EF4D61" />
+                <label for="adm-forceUpdate" style="margin:0;cursor:pointer">Force Update (require users to update before continuing)</label>
+              </div>
               <div class="field full">
-                <label for="adm-whatsNew">What's New (one bullet per line)</label>
+                <label for="adm-whatsNew">Release Notes / What's New (one bullet per line)</label>
                 <textarea id="adm-whatsNew"></textarea>
+              </div>
+              <div class="field full" style="background:rgba(14,165,151,0.08);border:1px solid rgba(14,165,151,0.28);border-radius:12px;padding:12px 14px">
+                <div style="font-size:0.82rem;font-weight:700;margin-bottom:4px">Live App Update JSON Endpoint</div>
+                <code style="font-size:0.78rem;word-break:break-all">https://speakmateai-english.ishanmukherjee60.workers.dev/app-update.json</code>
+                <div style="font-size:0.76rem;color:var(--text-soft);margin-top:4px">Saving here updates Firestore <code>website_config/main</code>, which serves the live update JSON automatically to all installed Android apps.</div>
               </div>
             </div>
           </div>

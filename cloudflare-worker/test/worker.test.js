@@ -5,6 +5,7 @@ import { FirestoreTimestamp, serverTimestamp, isFirestoreTimestamp } from "../sr
 import { createPaymentService } from "../src/lib/service.js";
 import { createAiProxyService } from "../src/lib/aiService.js";
 import { createGamificationService } from "../src/lib/gamificationService.js";
+import { createUpdateService, normalizeUpdateConfig } from "../src/lib/updateService.js";
 import { ROUTE_KEYS, createWorkerApp } from "../src/index.js";
 
 function makeFakeServiceAccountJson(projectId = "gen-lang-client-0077075850") {
@@ -289,11 +290,14 @@ function makeSuite({ nowMs = Date.UTC(2026, 11, 24, 12, 0, 0), initial = {}, pay
     nowMs: () => nowMs
   });
 
+  const updateService = createUpdateService({ db });
+
   const app = createWorkerApp({
     getHandlers: async () => ({
       ...paymentService,
       ...aiService,
-      ...gamificationService
+      ...gamificationService,
+      ...updateService
     }),
     logger: { log() {}, warn() {}, error() {} }
   });
@@ -350,11 +354,18 @@ test("GET /health hides secrets and defaults PAYMENTS_ENABLED=false fail-closed"
   assert.equal(badJson.status, 400);
 });
 
-test("All 23 migrated routes are registered and reachable", async () => {
-  assert.equal(ROUTE_KEYS.length, 23);
+test("All 25 migrated routes are registered and reachable", async () => {
+  assert.equal(ROUTE_KEYS.length, 25);
   const { app, env } = makeSuite({ paymentsEnabled: "true" });
   for (const route of ROUTE_KEYS) {
-    const method = route === "/ai/usage" || route === "/checkMySubscription" || route === "/api/payments/famgateway/subscription" ? "GET" : "POST";
+    const method =
+      route === "/ai/usage" ||
+      route === "/checkMySubscription" ||
+      route === "/api/payments/famgateway/subscription" ||
+      route === "/app-update.json" ||
+      route === "/api/app-update"
+        ? "GET"
+        : "POST";
     const res = await app.fetch(
       new Request(`https://worker.test${route}`, {
         method,
@@ -1353,3 +1364,89 @@ test("AI proxy separates learningLanguage=Bengali from English and Hindi explana
   assert.equal(ttsCall.getStatus(), 200);
   assert.match(captured[6].payload.contents[0].parts[0].text, /natural Bengali \(বাংলা\) pronunciation/);
 });
+
+test("app-update.json serves published v2.0 config and fails closed on missing or insecure URLs", async () => {
+  assert.ok(ROUTE_KEYS.includes("/app-update.json"));
+  assert.ok(ROUTE_KEYS.includes("/api/app-update"));
+
+  const validUrl = "https://firebasestorage.googleapis.com/v0/b/gen-lang-client-0077075850.firebasestorage.app/o/apk%2FSpeakMateAI-v2.apk?alt=media";
+  const publishedDb = makeInMemoryFirestore({
+    "website_config/main": {
+      packageName: "com.aistudio.speakmate.kqzmxp",
+      versionCode: 12,
+      versionName: "12.0.0",
+      apkDownloadUrl: validUrl,
+      whatsNew: ["Auto update checker", "Performance improvements"],
+      minimumSupportedVersionCode: 10,
+      forceUpdate: true,
+      published: true,
+      sha256Checksum: "A".repeat(64)
+    }
+  });
+  const app = createWorkerApp({
+    getHandlers: () => createUpdateService({ db: publishedDb })
+  });
+  const env = { FIREBASE_SERVICE_ACCOUNT_JSON: makeFakeServiceAccountJson() };
+
+  const res1 = await app.fetch(new Request("https://speakmate.test/app-update.json"), env);
+  assert.equal(res1.status, 200);
+  const body1 = await res1.json();
+  assert.equal(body1.appId, "com.aistudio.speakmate.kqzmxp");
+  assert.equal(body1.versionCode, 12);
+  assert.equal(body1.versionName, "12.0.0");
+  assert.equal(body1.downloadUrl, validUrl);
+  assert.equal(body1.minimumSupportedVersionCode, 10);
+  assert.equal(body1.forceUpdate, true);
+  assert.equal(body1.published, true);
+  assert.equal(body1.sha256Checksum, "a".repeat(64));
+  assert.deepEqual(body1.releaseNotes, ["Auto update checker", "Performance improvements"]);
+
+  // Insecure http:// URL must fail closed (published=false, downloadUrl="")
+  const insecure = normalizeUpdateConfig({
+    packageName: "com.aistudio.speakmate.kqzmxp",
+    versionCode: 15,
+    versionName: "15.0.0",
+    apkDownloadUrl: "http://evil.example.com/app.apk",
+    published: true,
+    forceUpdate: true
+  });
+  assert.equal(insecure.downloadUrl, "");
+  assert.equal(insecure.published, false);
+  assert.equal(insecure.forceUpdate, false);
+
+  // Untrusted HTTPS domain must also fail closed
+  const untrusted = normalizeUpdateConfig({
+    packageName: "com.aistudio.speakmate.kqzmxp",
+    versionCode: 15,
+    versionName: "15.0.0",
+    apkDownloadUrl: "https://evil.example.com/app.apk",
+    published: true
+  });
+  assert.equal(untrusted.downloadUrl, "");
+  assert.equal(untrusted.published, false);
+
+  // Unpublished config keeps published=false
+  const unpublished = normalizeUpdateConfig({
+    packageName: "com.aistudio.speakmate.kqzmxp",
+    versionCode: 11,
+    versionName: "11.0.0",
+    apkDownloadUrl: validUrl,
+    published: false
+  });
+  assert.equal(unpublished.published, false);
+
+  // Missing document returns safe unpublished payload
+  const emptyApp = createWorkerApp({
+    getHandlers: () => createUpdateService({ db: makeInMemoryFirestore({}) })
+  });
+  const resEmpty = await emptyApp.fetch(new Request("https://speakmate.test/api/app-update"), env);
+  assert.equal(resEmpty.status, 200);
+  const bodyEmpty = await resEmpty.json();
+  assert.equal(bodyEmpty.published, false);
+  assert.equal(bodyEmpty.versionCode, 0);
+
+  // Non-GET rejected with 405
+  const resPost = await app.fetch(new Request("https://speakmate.test/app-update.json", { method: "POST" }), env);
+  assert.equal(resPost.status, 405);
+});
+

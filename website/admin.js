@@ -408,7 +408,22 @@ export function initAdminModule({ onDataUpdated, getSiteData, showToast }) {
 
     const existing = getSiteData();
     const versionName = document.getElementById("adm-versionName").value.trim() || existing.versionName;
-    const versionCode = Number(document.getElementById("adm-versionCode").value) || existing.versionCode;
+    const versionCodeRaw = Number(document.getElementById("adm-versionCode").value);
+    const versionCode = Number.isInteger(versionCodeRaw) && versionCodeRaw >= 1 && versionCodeRaw <= 1000000
+      ? versionCodeRaw
+      : Number(existing.versionCode) || 1;
+    const minSupportedEl = document.getElementById("adm-minSupportedVersionCode");
+    const minSupportedRaw = Number(minSupportedEl?.value ?? existing.minimumSupportedVersionCode ?? 1);
+    if (!Number.isInteger(minSupportedRaw) || minSupportedRaw < 1 || minSupportedRaw > versionCode) {
+      showToast("Minimum supported version code must be a whole number between 1 and Version Code.", "error");
+      return;
+    }
+    const forceUpdate = Boolean(document.getElementById("adm-forceUpdate")?.checked);
+    const published = Boolean(document.getElementById("adm-published")?.checked);
+    if (published && !safeApkUrl) {
+      showToast("Provide a valid HTTPS APK download URL before publishing an update.", "error");
+      return;
+    }
     const fileSize = document.getElementById("adm-fileSize").value.trim() || existing.fileSize;
     const releaseDate = document.getElementById("adm-releaseDate").value.trim() || existing.releaseDate;
     const whatsNew = document.getElementById("adm-whatsNew").value
@@ -429,6 +444,9 @@ export function initAdminModule({ onDataUpdated, getSiteData, showToast }) {
       apkDownloadUrl: safeApkUrl,
       versionName,
       versionCode,
+      minimumSupportedVersionCode: minSupportedRaw,
+      forceUpdate,
+      published,
       fileSize,
       releaseDate,
       minAndroid: document.getElementById("adm-minAndroid").value.trim() || existing.minAndroid,
@@ -476,6 +494,12 @@ function populateForm(data) {
   document.getElementById("adm-releaseDate").value = data.releaseDate || "";
   document.getElementById("adm-minAndroid").value = data.minAndroid || "";
   document.getElementById("adm-sha256").value = data.sha256Checksum || "";
+  const minSupEl = document.getElementById("adm-minSupportedVersionCode");
+  if (minSupEl) minSupEl.value = data.minimumSupportedVersionCode || 1;
+  const forceEl = document.getElementById("adm-forceUpdate");
+  if (forceEl) forceEl.checked = Boolean(data.forceUpdate);
+  const pubEl = document.getElementById("adm-published");
+  if (pubEl) pubEl.checked = Boolean(data.published);
   document.getElementById("adm-whatsNew").value = (data.whatsNew || []).join("\n");
 
   document.getElementById("adm-privacy").value = data.legal?.privacyPolicy || "";

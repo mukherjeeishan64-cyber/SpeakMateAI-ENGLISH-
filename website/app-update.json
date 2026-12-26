@@ -1,0 +1,15 @@
+{
+  "appId": "com.aistudio.speakmate.kqzmxp",
+  "versionCode": 10,
+  "versionName": "10.0",
+  "downloadUrl": "",
+  "releaseNotes": [
+    "Emerald-styled 3D Animated AI Tutor with drifting studio bokeh lights and live facial emotions.",
+    "Humanistic daily-life conversation across all AI tutors with empathetic responses.",
+    "Dedicated Learn Bengali & Hindi modes with multilingual explanations."
+  ],
+  "minimumSupportedVersionCode": 1,
+  "forceUpdate": false,
+  "published": false,
+  "sha256Checksum": ""
+}

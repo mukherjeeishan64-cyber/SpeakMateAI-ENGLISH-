@@ -22,6 +22,7 @@ import {
 import { createPaymentService } from "./lib/service.js";
 import { createAiProxyService } from "./lib/aiService.js";
 import { createGamificationService } from "./lib/gamificationService.js";
+import { createUpdateService } from "./lib/updateService.js";
 
 /**
  * Wires all Cloudflare Worker services for a given Worker `env` binding.
@@ -110,10 +111,13 @@ export function createWorkerHandlers(env = {}, overrides = {}) {
     nowMs
   });
 
+  const updateService = createUpdateService({ db });
+
   return {
     ...paymentService,
     ...aiService,
-    ...gamificationService
+    ...gamificationService,
+    ...updateService
   };
 }
 
@@ -141,6 +145,8 @@ export function buildRoutesFromHandlers(h) {
     "/ai/tts": h.handleAiTts,
     "/gamification/record-activity": h.handleRecordGamificationActivity,
     "/gamification/sync-leaderboard": h.handleSyncLeaderboard,
-    "/account/delete": h.handleDeleteMyAccount
+    "/account/delete": h.handleDeleteMyAccount,
+    "/app-update.json": h.handleGetAppUpdateConfig,
+    "/api/app-update": h.handleGetAppUpdateConfig
   };
 }
