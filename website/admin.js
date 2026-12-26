@@ -8,7 +8,7 @@ import {
 import { sanitizeEmail, sanitizeUrl } from "./app.js";
 
 const FIREBASE_CDN = "https://www.gstatic.com/firebasejs/11.0.2";
-const FUNCTIONS_BASE_URL = "https://speakmateai-english-yy0d.netlify.app";
+const FUNCTIONS_BASE_URL = "https://speakmateai-english.ishanmukherjee60.workers.dev";
 
 let fb = null; // Loaded lazily only when Firebase config is populated
 let draftShots = [];
