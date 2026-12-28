@@ -3,13 +3,14 @@
  * Cache-first for static images/icons.
  * Never caches APK binaries, Firebase reserved endpoints (/__/), or cross-origin requests.
  */
-const CACHE_NAME = "speakmate-site-v2";
+const CACHE_NAME = "speakmate-site-v3";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
   "./styles.css",
   "./app.js",
   "./admin.js",
+  "./i18n.js",
   "./default-data.js",
   "./firebase-config.js",
   "./manifest.webmanifest",
@@ -42,12 +43,15 @@ self.addEventListener("fetch", (event) => {
   if (req.method !== "GET") return;
 
   const url = new URL(req.url);
-  // Never intercept cross-origin, Firebase Hosting reserved endpoints, update JSON, or APK downloads
+  // Never intercept cross-origin, Firebase Hosting reserved endpoints, crawl files, update JSON, or APK downloads
+  const pathLower = url.pathname.toLowerCase();
   if (
     url.origin !== self.location.origin ||
-    url.pathname.toLowerCase().endsWith(".apk") ||
-    url.pathname.toLowerCase().endsWith("/app-update.json") ||
-    url.pathname.includes("/__/")
+    pathLower.endsWith(".apk") ||
+    pathLower.endsWith("/app-update.json") ||
+    pathLower.endsWith("/sitemap.xml") ||
+    pathLower.endsWith("/robots.txt") ||
+    pathLower.includes("/__/")
   ) {
     return;
   }

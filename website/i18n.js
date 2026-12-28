@@ -17,9 +17,9 @@ export const LANG_LABELS = {
 
 export const TRANSLATIONS = {
   en: {
-    metaTitle: "{appName} — Official Android App Download (v{version})",
+    metaTitle: "{appName} — AI English Speaking Coach for Android (v{version})",
     metaDescription:
-      "Download the official SpeakMate AI Android app. Practice spoken English with a 3D animated AI tutor, realistic HD voice calls, Bengali & Hindi language coaching, Fluency X-Ray, and 120 CEFR lessons.",
+      "Download SpeakMate AI v{version} for Android. Practice English with 3D AI tutors, HD voice calls, Bengali & Hindi coaching, 60s Fluency X-Ray & 120 CEFR lessons.",
     skipToContent: "Skip to content",
     brandBadge: "Android",
     langSwitcherLabel: "Language",
@@ -220,27 +220,35 @@ export const TRANSLATIONS = {
     faqs: [
       {
         question: "How do I download the SpeakMate AI APK?",
-        answer: "Tap the Download APK button at the top of this page or in the Download section. Downloads start immediately from the verified HTTPS URL published by the SpeakMate AI administrator."
+        answer: "Tap the Download APK button at the top of this page or in the Download section. Downloads start directly from the verified HTTPS URL published by the SpeakMate AI administrator."
       },
       {
         question: "How do I install the APK on my Android phone?",
-        answer: "After the download finishes, open your Downloads folder or notification bar and tap SpeakMateAI.apk. If Android prompts you, enable \"Allow from this source\" for your browser, then tap Install and open the app."
+        answer: "After downloading SpeakMateAI.apk, open it from your browser Downloads notification or file manager. If Android asks, enable \"Allow from this source\" for your browser, tap Install, and sign in with Google."
       },
       {
         question: "Which languages does SpeakMate AI support?",
-        answer: "SpeakMate AI supports English, Bengali (বাংলা), and Hindi (हिन्दी) across the app interface, website, and AI tutor explanations. Your chosen language is saved automatically."
+        answer: "SpeakMate AI supports English, Bengali (বাংলা), and Hindi (हिन्दी) across the app interface, website, and AI tutor explanations. Your chosen language preference is saved automatically."
       },
       {
-        question: "How do subscription plans and pricing work?",
-        answer: "New accounts can try the one-time ₹1 / 1-day trial. Prepaid UPI passes include Weekly ₹49, Monthly ₹99, and Yearly ₹799 via FamGateway UPI with server-side verification and no auto-debit."
+        question: "Is SpeakMate AI free, and how do subscription plans work?",
+        answer: "Yes. SpeakMate AI includes free daily AI speaking turns, core CEFR lessons, Grammar Master, Vocabulary Builder, and Reading Lab. Optional prepaid UPI passes via FamGateway include a one-time ₹1 / 1-day trial for new accounts, Weekly ₹49, Monthly ₹99, and Yearly ₹799 with server-side verification and no auto-debit."
       },
       {
-        question: "How do I update to a newer version?",
-        answer: "Return to this official page, check the latest version badge, download the newest APK release, and install it directly over your existing app—your cloud-synced progress and Google account remain intact."
+        question: "How do I update to a newer version of SpeakMate AI?",
+        answer: "SpeakMate AI includes a built-in Automatic Update Checker that notifies you when a newer published release is available and verifies package and signing certificates before launching Android's installer. You can also download the latest APK anytime from this official website while keeping your cloud-synced progress intact."
       },
       {
-        question: "Which Android versions are supported?",
-        answer: "SpeakMate AI supports Android 7.0 (Nougat, API 24) through Android 16 (API 36). A microphone is required for voice conversations and Fluency X-Ray; text mode works without microphone access."
+        question: "Is the official SpeakMate AI APK safe to install?",
+        answer: "Only install SpeakMate AI downloaded from this official website (https://gen-lang-client-0077075850.web.app/). Always verify the official package ID (com.aistudio.speakmate.kqzmxp) and compare the published SHA-256 checksum in the Download section when available."
+      },
+      {
+        question: "Which Android versions and permissions are required?",
+        answer: "SpeakMate AI supports Android 7.0 (Nougat, API 24) through Android 16 (API 36). Microphone access is used only when you actively speak in AI Tutor, Voice Call, or Fluency X-Ray modes; reading, grammar, vocabulary, and text chat work without microphone access."
+      },
+      {
+        question: "How are my voice recordings and account data handled?",
+        answer: "Account sign-in uses Google Sign-In via Firebase Authentication, and learning progress is stored under per-user Firebase Firestore security rules. Voice input is activated only when you tap the microphone, and we never sell personal data. You can email ishanmukherjee60@gmail.com for account or data deletion requests."
       }
     ],
     aboutOverview:
@@ -462,23 +470,31 @@ export const TRANSLATIONS = {
       },
       {
         question: "আমার অ্যান্ড্রয়েড ফোনে APK কীভাবে ইনস্টল করব?",
-        answer: "ডাউনলোড শেষ হলে Downloads ফোল্ডার বা নোটিফিকেশন থেকে SpeakMateAI.apk-এ ট্যাপ করুন। প্রয়োজন হলে ব্রাউজারের জন্য \"Allow from this source\" চালু করে Install চাপুন।"
+        answer: "ডাউনলোড শেষ হলে Downloads ফোল্ডার বা নোটিফিকেশন থেকে SpeakMateAI.apk-এ ট্যাপ করুন। প্রয়োজন হলে ব্রাউজারের জন্য \"Allow from this source\" চালু করে Install চাপুন এবং Google দিয়ে সাইন ইন করুন।"
       },
       {
         question: "SpeakMate AI কোন কোন ভাষা সমর্থন করে?",
         answer: "SpeakMate AI অ্যাপ, ওয়েবসাইট এবং AI টিউটরে ইংরেজি, বাংলা এবং হিন্দি (हिन्दी) সমর্থন করে। আপনার নির্বাচিত ভাষা স্বয়ংক্রিয়ভাবে সংরক্ষিত থাকে।"
       },
       {
-        question: "সাবস্ক্রিপশন প্ল্যান ও দাম কেমন?",
-        answer: "নতুন অ্যাকাউন্টের জন্য ₹১-এ ১ দিনের এককালীন ট্রায়াল রয়েছে। প্রিপেইড UPI পাসে সাপ্তাহিক ₹৪৯, মাসিক ₹৯৯ এবং বার্ষিক ₹৭৯৯ — কোনো অটো-ডেবিট নেই।"
+        question: "SpeakMate AI কি ফ্রি, এবং সাবস্ক্রিপশন প্ল্যান কীভাবে কাজ করে?",
+        answer: "হ্যাঁ। এতে প্রতিদিন ফ্রি AI অনুশীলন, মূল CEFR লেসন, গ্রামার মাস্টার, শব্দভান্ডার বিল্ডার এবং রিডিং ল্যাব রয়েছে। ঐচ্ছিক প্রিপেইড UPI পাসে নতুন অ্যাকাউন্টের জন্য ₹১ (১ দিন ট্রায়াল), সাপ্তাহিক ₹৪৯, মাসিক ₹৯৯ এবং বার্ষিক ₹৭৯৯ রয়েছে — কোনো অটো-ডেবিট নেই।"
       },
       {
         question: "নতুন ভার্সনে আপডেট করব কীভাবে?",
-        answer: "এই অফিসিয়াল পেজে এসে নতুন APK ডাউনলোড করে পুরনো অ্যাপের উপরেই ইনস্টল করুন — আপনার ক্লাউড অগ্রগতি ও Google অ্যাকাউন্ট সুরক্ষিত থাকবে।"
+        answer: "অ্যাপের ভিতরের স্বয়ংক্রিয় আপডেট চেকার নতুন প্রকাশিত ভার্সন থাকলে জানিয়ে দেয় এবং প্যাকেজ ও সিগনেচার যাচাই করে ইনস্টলার চালু করে। এছাড়া এই অফিসিয়াল ওয়েবসাইট থেকেও যেকোনো সময় নতুন APK ডাউনলোড করে ইনস্টল করতে পারবেন।"
       },
       {
-        question: "কোন অ্যান্ড্রয়েড ভার্সনে এটি চলে?",
-        answer: "SpeakMate AI Android 7.0 (API 24) থেকে Android 16 (API 36) পর্যন্ত সমর্থন করে। ভয়েস চ্যাটের জন্য মাইক্রোফোন প্রয়োজন; টেক্সট মোড মাইক ছাড়াই চলে।"
+        question: "অফিসিয়াল SpeakMate AI APK কি ইনস্টল করা নিরাপদ?",
+        answer: "শুধুমাত্র এই অফিসিয়াল ওয়েবসাইট (https://gen-lang-client-0077075850.web.app/) থেকে APK ডাউনলোড করুন এবং প্যাকেজ আইডি (com.aistudio.speakmate.kqzmxp) ও প্রকাশিত SHA-256 চেকসাম মিলিয়ে নিন।"
+      },
+      {
+        question: "কোন অ্যান্ড্রয়েড ভার্সন ও পারমিশন প্রয়োজন?",
+        answer: "SpeakMate AI Android 7.0 (API 24) থেকে Android 16 (API 36) পর্যন্ত চলে। ভয়েস কল, টিউটর ও Fluency X-Ray-এর জন্য মাইক্রোফোন প্রয়োজন; রিডিং, গ্রামার, ভোকাবুলারি ও টেক্সট চ্যাট মাইক ছাড়াই চলে।"
+      },
+      {
+        question: "আমার ভয়েস এবং অ্যাকাউন্ট ডেটা কীভাবে সুরক্ষিত থাকে?",
+        answer: "Firebase Authentication-এর মাধ্যমে Google Sign-In এবং প্রতি-ব্যবহারকারী Firebase Firestore নিয়মে শেখার অগ্রগতি সংরক্ষিত থাকে। শুধুমাত্র আপনি মাইক ট্যাপ করলে ভয়েস চালু হয়। ডেটা বা অ্যাকাউন্ট মুছতে ishanmukherjee60@gmail.com-এ ইমেইল করুন।"
       }
     ],
     aboutOverview:
@@ -708,23 +724,31 @@ export const TRANSLATIONS = {
       },
       {
         question: "अपने Android फ़ोन में APK कैसे इंस्टॉल करें?",
-        answer: "डाउनलोड पूरा होने के बाद Downloads फ़ोल्डर या नोटिफिकेशन से SpeakMateAI.apk खोलें। ज़रूरत पड़ने पर \"Allow from this source\" चालू करें और Install टैप करें।"
+        answer: "डाउनलोड पूरा होने के बाद Downloads फ़ोल्डर या नोटिफिकेशन से SpeakMateAI.apk खोलें। ज़रूरत पड़ने पर \"Allow from this source\" चालू करें, Install टैप करें और Google से साइन इन करें।"
       },
       {
         question: "SpeakMate AI कौन सी भाषाएँ सपोर्ट करता है?",
         answer: "SpeakMate AI ऐप, वेबसाइट और AI ट्यूटर में अंग्रेज़ी, बांग्ला (বাংলা) और हिन्दी सपोर्ट करता है। आपकी चुनी हुई भाषा अपने-आप सेव रहती है।"
       },
       {
-        question: "सब्सक्रिप्शन प्लान और क़ीमतें क्या हैं?",
-        answer: "नए खातों के लिए ₹1 में 1-दिन का एकबारगी ट्रायल उपलब्ध है। प्रीपेड UPI पास में साप्ताहिक ₹49, मासिक ₹99 और वार्षिक ₹799 शामिल हैं — कोई ऑटो-डेबिट नहीं।"
+        question: "क्या SpeakMate AI फ़्री है और सब्सक्रिप्शन प्लान कैसे काम करते हैं?",
+        answer: "हाँ। इसमें रोज़ाना फ़्री AI अभ्यास, मुख्य CEFR लेसन, ग्रामर मास्टर, शब्दावली बिल्डर और रीडिंग लैब शामिल हैं। वैकल्पिक प्रीपेड UPI पास में नए खातों के लिए ₹1 (1-दिन ट्रायल), साप्ताहिक ₹49, मासिक ₹99 और वार्षिक ₹799 शामिल हैं — कोई ऑटो-डेबिट नहीं।"
       },
       {
-        question: "नए वर्ज़न पर अपडेट कैसे करें?",
-        answer: "इस आधिकारिक पेज पर वापस आएँ, नया APK डाउनलोड करें और मौजूदा ऐप के ऊपर इंस्टॉल कर दें — आपका क्लाउड डेटा और Google खाता सुरक्षित रहेंगे।"
+        question: "SpeakMate AI को नए वर्ज़न पर अपडेट कैसे करें?",
+        answer: "ऐप में बिल्ट-इन Automatic Update Checker नया प्रकाशित वर्ज़न आने पर सूचना देता है और पैकेज व साइनिंग प्रमाणपत्र सत्यापित कर Android इंस्टॉलर खोलता है। आप कभी भी इस आधिकारिक वेबसाइट से नया APK डाउनलोड कर अपडेट कर सकते हैं।"
       },
       {
-        question: "कौन से Android वर्ज़न समर्थित हैं?",
-        answer: "SpeakMate AI Android 7.0 (API 24) से Android 16 (API 36) तक चलता है। वॉइस कॉल के लिए माइक आवश्यक है; टेक्स्ट मोड बिना माइक चलता है।"
+        question: "क्या आधिकारिक SpeakMate AI APK इंस्टॉल करना सुरक्षित है?",
+        answer: "केवल इस आधिकारिक वेबसाइट (https://gen-lang-client-0077075850.web.app/) से APK डाउनलोड करें और पैकेज आईडी (com.aistudio.speakmate.kqzmxp) व प्रकाशित SHA-256 चेकसम की जाँच करें।"
+      },
+      {
+        question: "कौन से Android वर्ज़न और अनुमतियाँ आवश्यक हैं?",
+        answer: "SpeakMate AI Android 7.0 (API 24) से Android 16 (API 36) तक चलता है। वॉइस कॉल, ट्यूटर और Fluency X-Ray के लिए माइक आवश्यक है; रीडिंग, ग्रामर, शब्दावली और टेक्स्ट चैट बिना माइक चलते हैं।"
+      },
+      {
+        question: "मेरी वॉइस रिकॉर्डिंग और खाता डेटा कैसे सुरक्षित रहते हैं?",
+        answer: "साइन-इन Firebase Authentication के माध्यम से Google Sign-In उपयोग करता है और प्रगति प्रति-उपयोगकर्ता Firestore सुरक्षा नियमों के तहत सुरक्षित रहती है। माइक केवल आपके टैप करने पर ही चलता है। डेटा हटाने के लिए ishanmukherjee60@gmail.com पर ईमेल करें।"
       }
     ],
     aboutOverview:

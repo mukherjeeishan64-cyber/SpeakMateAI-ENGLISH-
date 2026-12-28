@@ -1,7 +1,7 @@
 {
   "name": "SpeakMate AI — Official Android App",
   "short_name": "SpeakMate AI",
-  "description": "Download the official SpeakMate AI Android app for AI English speaking practice, 3D animated tutoring, Bengali coaching, and Fluency X-Ray.",
+  "description": "Download the official SpeakMate AI Android app for AI English speaking practice, 3D animated tutoring, Bengali & Hindi coaching, HD voice calls, and 60s Fluency X-Ray.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

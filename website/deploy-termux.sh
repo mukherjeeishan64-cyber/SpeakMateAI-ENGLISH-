@@ -6,12 +6,12 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$SCRIPT_DIR"
 
 echo "============================================"
-echo "  SpeakMate AI — Termux Firebase Deploy"
+echo "  SpeakMate AI — Termux Hosting Deploy"
 echo "============================================"
 echo ""
 
-# 1. Verify required website & hosting files exist
-for req in index.html styles.css app.js admin.js default-data.js firebase-config.js firebase.json .firebaserc storage.rules 404.html sw.js manifest.webmanifest; do
+# 1. Verify required website, SEO & hosting files exist
+for req in index.html styles.css app.js admin.js i18n.js default-data.js firebase-config.js firebase.json .firebaserc 404.html sw.js manifest.webmanifest sitemap.xml robots.txt app-update.json; do
   if [ ! -f "$req" ]; then
     echo "ERROR: Missing required file: $req"
     exit 1
@@ -35,32 +35,11 @@ if ! command -v firebase >/dev/null 2>&1; then
   npm install -g firebase-tools
 fi
 
-# 4. Optional: populate Firebase Web App apiKey and appId safely
-if grep -q 'apiKey: ""' firebase-config.js || grep -q 'appId: ""' firebase-config.js; then
-  echo ""
-  echo "Optional: Fill Firebase Web App config for the Admin Dashboard."
-  echo "(Get values from Firebase Console -> Project Settings -> Your apps -> Web app)"
-  echo "Press Enter to skip and still deploy the public website."
-  read -r -p "Firebase Web apiKey: " WEB_API_KEY || true
-  read -r -p "Firebase Web appId:  " WEB_APP_ID || true
+# 4. Run local SEO & syntax checks before deploying
+echo "Running website SEO and syntax checks..."
+node --test seo.test.js
 
-  if [ -n "${WEB_API_KEY:-}" ] && [ -n "${WEB_APP_ID:-}" ]; then
-    WEB_API_KEY="$WEB_API_KEY" WEB_APP_ID="$WEB_APP_ID" node -e '
-      const fs = require("fs");
-      let src = fs.readFileSync("firebase-config.js", "utf8");
-      const keyJson = JSON.stringify(process.env.WEB_API_KEY.trim());
-      const appIdJson = JSON.stringify(process.env.WEB_APP_ID.trim());
-      src = src.replace(/apiKey:\s*"[^"]*"/, `apiKey: ${keyJson}`);
-      src = src.replace(/appId:\s*"[^"]*"/, `appId: ${appIdJson}`);
-      fs.writeFileSync("firebase-config.js", src, "utf8");
-    '
-    echo "Updated website/firebase-config.js."
-  else
-    echo "Skipping config update (public site works; on *.web.app it also checks /__/firebase/init.json)."
-  fi
-fi
-
-# 5. Sign in to Firebase using mobile-friendly --no-localhost flow
+# 5. Sign in to Firebase using mobile-friendly --no-localhost flow if not logged in
 echo ""
 if ! firebase projects:list >/dev/null 2>&1; then
   echo "Signing in to Firebase (Termux mobile mode)..."
@@ -68,31 +47,19 @@ if ! firebase projects:list >/dev/null 2>&1; then
   firebase login --no-localhost
 fi
 
-# 6. Select project
+# 6. Select verified Firebase project
 echo ""
 echo "Using Firebase project: $PROJECT_ID"
 firebase use "$PROJECT_ID"
 
-# 7. Deploy Hosting (and Storage rules if Storage is enabled)
+# 7. Deploy strictly Firebase Hosting only (does not touch Firestore, Storage, Functions, or Worker)
 echo ""
-echo "Deploying website to Firebase Hosting..."
-if firebase deploy --only hosting,storage; then
-  echo ""
-  echo "============================================"
-  echo "  DEPLOYMENT COMPLETE!"
-  echo "  Live URL: https://${PROJECT_ID}.web.app"
-  echo "  Alt URL:  https://${PROJECT_ID}.firebaseapp.com"
-  echo "============================================"
-else
-  echo ""
-  echo "If Storage isn't enabled yet in Firebase Console, trying Hosting-only deploy..."
-  firebase deploy --only hosting
-  echo ""
-  echo "============================================"
-  echo "  HOSTING DEPLOYMENT COMPLETE!"
-  echo "  Live URL: https://${PROJECT_ID}.web.app"
-  echo "  Alt URL:  https://${PROJECT_ID}.firebaseapp.com"
-  echo "============================================"
-  echo "Note: Enable Storage in Firebase Console later, then run:"
-  echo "  firebase deploy --only storage"
-fi
+echo "Deploying static website to Firebase Hosting only..."
+firebase deploy --only hosting --project "$PROJECT_ID"
+
+echo ""
+echo "============================================"
+echo "  HOSTING DEPLOYMENT COMPLETE!"
+echo "  Live URL: https://${PROJECT_ID}.web.app"
+echo "  Alt URL:  https://${PROJECT_ID}.firebaseapp.com"
+echo "============================================"

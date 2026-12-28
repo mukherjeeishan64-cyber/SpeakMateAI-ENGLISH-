@@ -1,0 +1,135 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { DEFAULT_SITE_DATA } from "./default-data.js";
+import { TRANSLATIONS } from "./i18n.js";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const read = (file) => fs.readFileSync(path.join(__dirname, file), "utf8");
+
+test("sitemap.xml is well-formed, uses canonical .web.app URL, and includes valid W3C lastmod", () => {
+  const xml = read("sitemap.xml");
+  assert.match(xml, /^<\?xml version="1\.0" encoding="UTF-8"\?>/);
+  assert.match(xml, /<urlset xmlns="http:\/\/www\.sitemaps\.org\/schemas\/sitemap\/0\.9">/);
+  assert.match(xml, /<loc>https:\/\/gen-lang-client-0077075850\.web\.app\/<\/loc>/);
+  assert.match(xml, /<lastmod>\d{4}-\d{2}-\d{2}<\/lastmod>/);
+  assert.doesNotMatch(xml, /firebaseapp\.com/);
+  assert.doesNotMatch(xml, /#/);
+});
+
+test("robots.txt allows crawling and points to canonical sitemap.xml", () => {
+  const robots = read("robots.txt");
+  assert.match(robots, /User-agent:\s*\*/);
+  assert.match(robots, /Allow:\s*\//);
+  assert.match(robots, /Sitemap:\s*https:\/\/gen-lang-client-0077075850\.web\.app\/sitemap\.xml/);
+  assert.doesNotMatch(robots, /Disallow:\s*\/$/m);
+});
+
+test("firebase.json configures explicit MIME types and cache rules for SEO files", () => {
+  const fb = JSON.parse(read("firebase.json"));
+  assert.equal(fb.hosting.public, ".");
+  assert.equal(fb.hosting.cleanUrls, true);
+  assert.equal(fb.hosting.trailingSlash, false);
+  assert.ok(fb.hosting.ignore.includes("*.test.js"));
+
+  const headerFor = (src) => fb.hosting.headers.find((h) => h.source === src)?.headers || [];
+  const sitemapHeaders = Object.fromEntries(headerFor("sitemap.xml").map((h) => [h.key.toLowerCase(), h.value]));
+  assert.match(sitemapHeaders["content-type"] || "", /^application\/xml/i);
+  assert.match(sitemapHeaders["cache-control"] || "", /no-cache|must-revalidate/i);
+
+  const robotsHeaders = Object.fromEntries(headerFor("robots.txt").map((h) => [h.key.toLowerCase(), h.value]));
+  assert.match(robotsHeaders["content-type"] || "", /^text\/plain/i);
+
+  const manifestHeaders = Object.fromEntries(headerFor("manifest.webmanifest").map((h) => [h.key.toLowerCase(), h.value]));
+  assert.match(manifestHeaders["content-type"] || "", /^application\/manifest\+json/i);
+});
+
+test("sw.js bypasses sitemap.xml, robots.txt, app-update.json, and APKs", () => {
+  const sw = read("sw.js");
+  assert.match(sw, /sitemap\.xml/);
+  assert.match(sw, /robots\.txt/);
+  assert.match(sw, /app-update\.json/);
+  assert.match(sw, /\.apk/);
+});
+
+test("index.html head metadata, canonical, robots, and Open Graph tags are complete", () => {
+  const html = read("index.html");
+  assert.match(html, /<link rel="canonical" href="https:\/\/gen-lang-client-0077075850\.web\.app\/"\s*\/>/);
+  assert.match(html, /<link rel="sitemap" type="application\/xml" title="Sitemap" href="https:\/\/gen-lang-client-0077075850\.web\.app\/sitemap\.xml"\s*\/>/);
+  assert.match(html, /<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1"\s*\/>/);
+  assert.doesNotMatch(html, /<meta name="keywords"/);
+  assert.match(html, /<meta property="og:url" content="https:\/\/gen-lang-client-0077075850\.web\.app\/"\s*\/>/);
+  assert.match(html, /<meta property="og:image" content="https:\/\/gen-lang-client-0077075850\.web\.app\/assets\/logo-512\.jpg"\s*\/>/);
+  assert.match(html, /<meta name="twitter:image" content="https:\/\/gen-lang-client-0077075850\.web\.app\/assets\/logo-512\.jpg"\s*\/>/);
+});
+
+test("index.html JSON-LD parses cleanly, uses factual pricing without fake ratings, and matches on-page FAQs", () => {
+  const html = read("index.html");
+  const match = html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/);
+  assert.ok(match, "JSON-LD script block missing");
+
+  const parsed = JSON.parse(match[1]);
+  assert.equal(parsed["@context"], "https://schema.org");
+  assert.ok(Array.isArray(parsed["@graph"]));
+
+  const appNode = parsed["@graph"].find((n) => n["@type"] === "SoftwareApplication");
+  const webNode = parsed["@graph"].find((n) => n["@type"] === "WebSite");
+  const faqNode = parsed["@graph"].find((n) => n["@type"] === "FAQPage");
+
+  assert.ok(appNode, "SoftwareApplication node missing");
+  assert.ok(webNode, "WebSite node missing");
+  assert.ok(faqNode, "FAQPage node missing");
+
+  assert.equal(appNode.aggregateRating, undefined, "Must not invent aggregateRating");
+  assert.equal(appNode.review, undefined, "Must not invent reviews");
+  assert.equal(appNode.softwareVersion, DEFAULT_SITE_DATA.versionName);
+
+  const prices = appNode.offers.map((o) => `${o.price}:${o.priceCurrency}`);
+  assert.deepEqual(prices, ["0:INR", "1:INR", "49:INR", "99:INR", "799:INR"]);
+
+  assert.equal(faqNode.mainEntity.length, DEFAULT_SITE_DATA.faqs.length);
+  faqNode.mainEntity.forEach((item, idx) => {
+    assert.equal(item.name, DEFAULT_SITE_DATA.faqs[idx].question);
+    assert.equal(item.acceptedAnswer.text, DEFAULT_SITE_DATA.faqs[idx].answer);
+  });
+});
+
+test("index.html pre-renders important content for server-delivered HTML crawlability", () => {
+  const html = read("index.html");
+  const css = read("styles.css");
+
+  assert.doesNotMatch(css, /\.reveal\s*\{[^}]*opacity:\s*0\s*;/);
+
+  const featureCount = (html.match(/<article class="feature-card glass">/g) || []).length;
+  assert.equal(featureCount, 8);
+
+  const shotCount = (html.match(/<article class="shot-card glass"/g) || []).length;
+  assert.equal(shotCount, 4);
+
+  const faqCount = (html.match(/class="faq-item glass/g) || []).length;
+  assert.equal(faqCount, DEFAULT_SITE_DATA.faqs.length);
+
+  assert.match(html, /id="about-overview">SpeakMate AI is built natively/);
+  assert.match(html, /id="whats-new-list">\s*<li>/);
+  assert.match(html, /id="version-history-list">\s*<div class="history-item">/);
+  assert.match(html, /id="trust-panel"[^>]*>\s*<h3>Privacy Policy<\/h3>/);
+  assert.doesNotMatch(html, /Google Play Billing/);
+});
+
+test("i18n FAQ counts match DEFAULT_SITE_DATA across EN, BN, and HI", () => {
+  assert.equal(TRANSLATIONS.en.faqs.length, DEFAULT_SITE_DATA.faqs.length);
+  assert.equal(TRANSLATIONS.bn.faqs.length, DEFAULT_SITE_DATA.faqs.length);
+  assert.equal(TRANSLATIONS.hi.faqs.length, DEFAULT_SITE_DATA.faqs.length);
+});
+
+test("all internal #anchor links point to existing element IDs in index.html", () => {
+  const html = read("index.html");
+  const ids = new Set([...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]));
+  const hrefs = [...html.matchAll(/href="#([^"]+)"/g)].map((m) => m[1]);
+  assert.ok(hrefs.length > 0);
+  for (const target of hrefs) {
+    assert.ok(ids.has(target), `Missing target id="${target}" for internal link #${target}`);
+  }
+});

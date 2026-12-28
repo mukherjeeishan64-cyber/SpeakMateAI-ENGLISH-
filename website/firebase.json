@@ -13,6 +13,8 @@
       ".env.example",
       "README.md",
       "deploy-termux.sh",
+      "*.test.js",
+      "*.example.js",
       "*.sh",
       "*.rules",
       "**/.*",
@@ -67,7 +69,59 @@
         ]
       },
       {
-        "source": "@(index.html|404.html|sw.js|manifest.webmanifest|firebase-config.js|app-update.json)",
+        "source": "sitemap.xml",
+        "headers": [
+          {
+            "key": "Content-Type",
+            "value": "application/xml; charset=utf-8"
+          },
+          {
+            "key": "Cache-Control",
+            "value": "no-cache, must-revalidate"
+          }
+        ]
+      },
+      {
+        "source": "robots.txt",
+        "headers": [
+          {
+            "key": "Content-Type",
+            "value": "text/plain; charset=utf-8"
+          },
+          {
+            "key": "Cache-Control",
+            "value": "no-cache, must-revalidate"
+          }
+        ]
+      },
+      {
+        "source": "manifest.webmanifest",
+        "headers": [
+          {
+            "key": "Content-Type",
+            "value": "application/manifest+json; charset=utf-8"
+          },
+          {
+            "key": "Cache-Control",
+            "value": "no-cache, must-revalidate"
+          }
+        ]
+      },
+      {
+        "source": "app-update.json",
+        "headers": [
+          {
+            "key": "Content-Type",
+            "value": "application/json; charset=utf-8"
+          },
+          {
+            "key": "Cache-Control",
+            "value": "no-cache, must-revalidate"
+          }
+        ]
+      },
+      {
+        "source": "@(index.html|404.html|sw.js|firebase-config.js)",
         "headers": [
           {
             "key": "Cache-Control",

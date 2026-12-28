@@ -757,9 +757,10 @@ async function bootstrap() {
   document.querySelectorAll("[data-policy-tab]").forEach((btn) => {
     btn.addEventListener("click", () => renderPolicyTab(btn.dataset.policyTab));
   });
-  document.querySelectorAll("[data-jump-policy]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      renderPolicyTab(btn.dataset.jumpPolicy);
+  document.querySelectorAll("[data-jump-policy]").forEach((link) => {
+    link.addEventListener("click", (e) => {
+      e.preventDefault();
+      renderPolicyTab(link.dataset.jumpPolicy);
       document.getElementById("trust")?.scrollIntoView({ behavior: "smooth" });
     });
   });

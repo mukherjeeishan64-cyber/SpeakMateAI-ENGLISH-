@@ -10,9 +10,9 @@
  */
 export const DEFAULT_SITE_DATA = {
   appName: "SpeakMate AI",
-  tagline: "Speak English with confidence. Learn with heart & বাংলা clarity.",
+  tagline: "Speak English with confidence. Learn with heart, বাংলা & हिन्दी clarity.",
   shortDescription:
-    "Your native Android AI English speaking coach featuring a 3D animated tutor with live emotions, realistic voice calls, 60-Second Fluency X-Ray, Bengali language coaching, and 120 structured CEFR lessons.",
+    "Your native Android AI English speaking coach featuring a 3D animated tutor with live emotions, realistic HD voice calls, 60-Second Fluency X-Ray, Bengali & Hindi language coaching, and 120 structured CEFR lessons.",
   category: "Education & Language Learning",
   packageName: "com.aistudio.speakmate.kqzmxp",
   logoUrl: "assets/logo-192.png",
@@ -35,10 +35,10 @@ export const DEFAULT_SITE_DATA = {
   copyrightHolder: "SpeakMate AI",
 
   whatsNew: [
-    "Emerald-styled 3D Animated AI Tutor with drifting studio bokeh lights and live facial emotions (Warm, Cheerful, Curious, Empathetic, Proud).",
-    "Humanistic daily-life conversation across all AI tutors with empathetic responses and natural follow-up questions.",
-    "Dedicated Learn বাংলা mode, bilingual English + Bengali voice output, and an EN / বাংলা microphone toggle.",
-    "Tap-to-hear Bengali pronunciation button (শুনুন) on coaching explanations across tutors and voice calls."
+    "Full English, Bengali (বাংলা), and Hindi (हिन्दी) language switching with saved preference.",
+    "Emerald-styled 3D Animated AI Tutor with live facial emotions (Warm, Cheerful, Curious, Empathetic, Proud).",
+    "Humanistic daily-life conversation across all AI tutors with English, বাংলা & हिन्दी explanations.",
+    "Tap-to-hear pronunciation playback on coaching explanations across tutors and voice calls."
   ],
 
   versionHistory: [
@@ -75,8 +75,8 @@ export const DEFAULT_SITE_DATA = {
     },
     {
       icon: "globe",
-      title: "বাংলা Language & Voice Bridge",
-      description: "Learn English and natural daily Bengali replies side by side with bilingual TTS playback, an EN / বাংলা mic toggle, and tap-to-hear explanations."
+      title: "বাংলা & हिन्दी Language Bridge",
+      description: "Learn English with natural Bengali and Hindi explanations, bilingual TTS playback, and instant language switching across the app."
     },
     {
       icon: "activity",
@@ -86,17 +86,17 @@ export const DEFAULT_SITE_DATA = {
     {
       icon: "book",
       title: "120-Lesson CEFR Course",
-      description: "Progressive A1 to C2 curriculum spanning 10 practical categories with interactive checks, speaking tasks, and Room-powered offline lesson saving."
+      description: "Progressive A1 to C2 curriculum spanning 10 practical categories with interactive checks, speaking tasks, and offline lesson saving."
     },
     {
       icon: "layers",
       title: "Grammar Master & AI Helper",
-      description: "16 structured grammar topics with clear English and Bengali notes, interactive practice drills, MCQs, and on-demand AI explanations."
+      description: "16 structured grammar topics with clear English, Bengali & Hindi notes, interactive practice drills, MCQs, and on-demand AI explanations."
     },
     {
       icon: "bookmark",
       title: "Smart Vocabulary Builder",
-      description: "Phonetics, Bengali meanings, synonyms, antonyms, flashcards, quizzes, and spaced-repetition review scheduling that sticks."
+      description: "Phonetics, native-language meanings, synonyms, antonyms, flashcards, quizzes, and spaced-repetition review scheduling that sticks."
     },
     {
       icon: "headphones",
@@ -110,14 +110,14 @@ export const DEFAULT_SITE_DATA = {
       id: "shot-tutor-3d",
       type: "mockup-3d-tutor",
       title: "3D Animated AI Tutor",
-      caption: "Clara with emerald attire, live emotion badge, bilingual EN/বাংলা mic toggle & instant replies",
+      caption: "Clara with emerald attire, live emotion badge, bilingual EN/বাংলা/हिन्दी mic toggle & instant replies",
       imageUrl: "assets/hero-wave.jpg"
     },
     {
       id: "shot-voice-call",
       type: "mockup-voice-call",
       title: "Realistic HD Voice Call",
-      caption: "Hands-free calling UI with Sia, live transcript pills, slow replay & Bengali micro-coaching",
+      caption: "Hands-free calling UI with Sia, live transcript pills, slow replay & native-language coaching",
       imageUrl: "assets/caller-sia.jpg"
     },
     {
@@ -130,8 +130,8 @@ export const DEFAULT_SITE_DATA = {
     {
       id: "shot-bilingual-course",
       type: "mockup-course",
-      title: "Bilingual Course & Stories",
-      caption: "120 structured A1–C2 lessons, Bengali coaching notes, and offline downloads",
+      title: "Multilingual Course & Stories",
+      caption: "120 structured A1–C2 lessons, English/বাংলা/हिन्दी coaching notes, and offline downloads",
       imageUrl: "assets/onboarding-art.jpg"
     }
   ],
@@ -140,52 +140,62 @@ export const DEFAULT_SITE_DATA = {
     {
       id: "faq-download",
       question: "How do I download the SpeakMate AI APK?",
-      answer: "Tap the Download APK button at the top of this page or in the Download section. Downloads start immediately from the verified HTTPS URL published by the SpeakMate AI administrator."
+      answer: "Tap the Download APK button at the top of this page or in the Download section. Downloads start directly from the verified HTTPS URL published by the SpeakMate AI administrator."
     },
     {
       id: "faq-install",
       question: "How do I install the APK on my Android phone?",
-      answer: "After the download finishes, open your Downloads folder or notification bar and tap SpeakMateAI.apk. If Android prompts you, enable \"Allow from this source\" for your browser, then tap Install and open the app."
+      answer: "After downloading SpeakMateAI.apk, open it from your browser Downloads notification or file manager. If Android asks, enable \"Allow from this source\" for your browser, tap Install, and sign in with Google."
+    },
+    {
+      id: "faq-languages",
+      question: "Which languages does SpeakMate AI support?",
+      answer: "SpeakMate AI supports English, Bengali (বাংলা), and Hindi (हिन्दी) across the app interface, website, and AI tutor explanations. Your chosen language preference is saved automatically."
     },
     {
       id: "faq-free",
-      question: "Is SpeakMate AI free to use?",
-      answer: "Yes. SpeakMate AI includes free daily AI speaking turns, core lessons, Grammar Master, Vocabulary Builder, and Reading Lab. Optional Premium subscriptions unlock expanded AI limits and an ad-free experience via Google Play Billing."
+      question: "Is SpeakMate AI free, and how do subscription plans work?",
+      answer: "Yes. SpeakMate AI includes free daily AI speaking turns, core CEFR lessons, Grammar Master, Vocabulary Builder, and Reading Lab. Optional prepaid UPI passes via FamGateway include a one-time ₹1 / 1-day trial for new accounts, Weekly ₹49, Monthly ₹99, and Yearly ₹799 with server-side verification and no auto-debit."
     },
     {
       id: "faq-update",
-      question: "How do I update to a newer version?",
-      answer: "Return to this official page, check the latest version badge, download the newest APK release, and install it directly over your existing app—your cloud-synced progress and Google account remain intact."
+      question: "How do I update to a newer version of SpeakMate AI?",
+      answer: "SpeakMate AI includes a built-in Automatic Update Checker that notifies you when a newer published release is available and verifies package and signing certificates before launching Android's installer. You can also download the latest APK anytime from this official website while keeping your cloud-synced progress intact."
     },
     {
       id: "faq-safe",
-      question: "Is the official APK safe to install?",
-      answer: "Only download SpeakMate AI from this official website. Always verify the package name (com.aistudio.speakmate.kqzmxp) and, when provided in the Download section, compare the published SHA-256 checksum."
+      question: "Is the official SpeakMate AI APK safe to install?",
+      answer: "Only install SpeakMate AI downloaded from this official website (https://gen-lang-client-0077075850.web.app/). Always verify the official package ID (com.aistudio.speakmate.kqzmxp) and compare the published SHA-256 checksum in the Download section when available."
     },
     {
       id: "faq-versions",
-      question: "Which Android versions are supported?",
-      answer: "SpeakMate AI supports Android 7.0 (Nougat, API 24) through Android 16 (API 36). A microphone is required for voice conversations and Fluency X-Ray; text mode works without microphone access."
+      question: "Which Android versions and permissions are required?",
+      answer: "SpeakMate AI supports Android 7.0 (Nougat, API 24) through Android 16 (API 36). Microphone access is used only when you actively speak in AI Tutor, Voice Call, or Fluency X-Ray modes; reading, grammar, vocabulary, and text chat work without microphone access."
+    },
+    {
+      id: "faq-privacy",
+      question: "How are my voice recordings and account data handled?",
+      answer: "Account sign-in uses Google Sign-In via Firebase Authentication, and learning progress is stored under per-user Firebase Firestore security rules. Voice input is activated only when you tap the microphone, and we never sell personal data. You can email ishanmukherjee60@gmail.com for account or data deletion requests."
     }
   ],
 
   aboutOverview:
-    "SpeakMate AI is built natively for Android with Kotlin and Jetpack Compose to make real spoken English practice feel natural, supportive, and genuinely enjoyable—especially for Bengali-speaking learners building everyday confidence.",
+    "SpeakMate AI is built natively for Android with Kotlin and Jetpack Compose to make real spoken English practice feel natural, supportive, and genuinely enjoyable—especially for Bengali and Hindi speaking learners building everyday confidence.",
   aboutMission:
-    "To replace robotic textbook drills with warm, empathetic AI conversations that meet learners where they are, celebrate small wins, and explain subtle English phrasing clearly in both English and বাংলা.",
+    "To replace robotic textbook drills with warm, empathetic AI conversations that meet learners where they are, celebrate small wins, and explain subtle English phrasing clearly in English, বাংলা, and हिन्दी.",
   aboutBenefits: [
     "Judgment-free speaking practice whenever you have five spare minutes.",
-    "Natural bilingual coaching that connects everyday English with বাংলা clarity.",
+    "Natural multilingual coaching that connects everyday English with বাংলা & हिन्दी clarity.",
     "Real on-device speech recognition, TTS speed controls, and offline lesson saving.",
     "Transparent package details, honest release notes, and zero inflated statistics."
   ],
 
   legal: {
     privacyPolicy:
-      "SpeakMate AI respects your privacy. Account sign-in uses Google Sign-In via Firebase Authentication. Learning progress, saved words, and session summaries are stored in Firebase Firestore under strict per-user access rules. Microphone audio is used only when you actively tap the mic for speech recognition or Fluency X-Ray practice. We never sell your personal information. For data requests or account deletion, email our official support address listed in the Contact section.",
+      "SpeakMate AI respects your privacy. Account sign-in uses Google Sign-In via Firebase Authentication. Learning progress, saved words, and session summaries are stored in Firebase Firestore under strict per-user access rules. Microphone audio is used only when you actively tap the mic for speech recognition or Fluency X-Ray practice. We never sell your personal information. For data requests or account deletion, email our official support address (ishanmukherjee60@gmail.com).",
     termsConditions:
       "By downloading or using SpeakMate AI (com.aistudio.speakmate.kqzmxp), you agree to use the application for lawful, personal educational purposes. AI-generated speaking tips and language coaching are provided to assist practice and may occasionally contain inaccuracies. Do not redistribute modified copies of the official APK. Terms may be updated when new versions are released.",
     refundPolicy:
-      "Free tiers carry no charges. Optional Premium subscriptions purchased through Google Play Billing are billed and managed directly by Google Play. You may cancel anytime inside Google Play → Payments & subscriptions. Refund requests follow Google Play's standard refund policy; if you need billing assistance, contact our support email with your order reference."
+      "Free features carry no charges. Optional prepaid UPI passes (₹1 1-day trial for new accounts, ₹49 Weekly, ₹99 Monthly, and ₹799 Yearly) are processed as one-time prepaid payments via FamGateway UPI with server-side verification and never auto-debit. For billing questions or refund assistance, email ishanmukherjee60@gmail.com with your order reference."
   }
 };
