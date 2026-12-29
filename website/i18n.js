@@ -17,9 +17,9 @@ export const LANG_LABELS = {
 
 export const TRANSLATIONS = {
   en: {
-    metaTitle: "{appName} — AI English Speaking Coach for Android (v{version})",
+    metaTitle: "{appName} — AI English Speaking Tutor for Android (v{version})",
     metaDescription:
-      "Download SpeakMate AI v{version} for Android. Practice English with 3D AI tutors, HD voice calls, Bengali & Hindi coaching, 60s Fluency X-Ray & 120 CEFR lessons.",
+      "SpeakMate AI (SpeakMateAI) is an AI English speaking tutor for Android with 3D tutors, HD voice calls, Bengali & Hindi coaching, Fluency X-Ray & 120 CEFR lessons.",
     skipToContent: "Skip to content",
     brandBadge: "Android",
     langSwitcherLabel: "Language",
@@ -40,10 +40,10 @@ export const TRANSLATIONS = {
 
     heroReleasePill: "Official Release",
     heroCategoryDefault: "Education & Language Learning",
-    heroTitleLine2: "Your Voice, Elevated.",
+    heroTitleLine2: "AI English Speaking Tutor",
     heroTagline: "Speak English with confidence. Learn with heart, বাংলা & हिन्दी clarity.",
     heroDesc:
-      "Your native Android AI English speaking coach featuring a 3D animated tutor with live emotions, realistic voice calls, 60-Second Fluency X-Ray, Bengali & Hindi language coaching, and 120 structured CEFR lessons.",
+      "SpeakMate AI is your native Android AI English speaking tutor featuring 3D animated tutors with live emotions, realistic HD voice calls, 60-Second Fluency X-Ray, Bengali & Hindi language coaching, and 120 structured CEFR lessons.",
     heroBtnDownload: "Download APK",
     heroBtnExplore: "Explore Features",
 

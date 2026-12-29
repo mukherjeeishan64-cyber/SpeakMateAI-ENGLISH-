@@ -75,26 +75,48 @@ test("index.html head metadata, canonical, robots, and Open Graph tags are compl
   assert.match(html, /<meta name="twitter:image" content="https:\/\/gen-lang-client-0077075850\.web\.app\/assets\/logo-512\.jpg"\s*\/>/);
 });
 
-test("index.html JSON-LD parses cleanly, uses factual pricing without fake ratings, and matches on-page FAQs", () => {
+test("index.html JSON-LD parses cleanly, uses factual pricing without fake ratings, avoids duplicates, and enforces SpeakMate AI brand consistency", () => {
   const html = read("index.html");
-  const match = html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/);
-  assert.ok(match, "JSON-LD script block missing");
+  const ldMatches = [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)];
+  assert.equal(ldMatches.length, 1, "Expected exactly one JSON-LD block to prevent duplicate structured data");
 
-  const parsed = JSON.parse(match[1]);
+  const parsed = JSON.parse(ldMatches[0][1]);
   assert.equal(parsed["@context"], "https://schema.org");
   assert.ok(Array.isArray(parsed["@graph"]));
 
-  const appNode = parsed["@graph"].find((n) => n["@type"] === "SoftwareApplication");
-  const webNode = parsed["@graph"].find((n) => n["@type"] === "WebSite");
-  const faqNode = parsed["@graph"].find((n) => n["@type"] === "FAQPage");
+  const webNodes = parsed["@graph"].filter((n) => n["@type"] === "WebSite");
+  const appNodes = parsed["@graph"].filter((n) => n["@type"] === "SoftwareApplication");
+  const faqNodes = parsed["@graph"].filter((n) => n["@type"] === "FAQPage");
+  assert.equal(webNodes.length, 1, "Expected exactly one WebSite node");
+  assert.equal(appNodes.length, 1, "Expected exactly one SoftwareApplication node");
+  assert.equal(faqNodes.length, 1, "Expected exactly one FAQPage node");
 
-  assert.ok(appNode, "SoftwareApplication node missing");
-  assert.ok(webNode, "WebSite node missing");
-  assert.ok(faqNode, "FAQPage node missing");
+  const webNode = webNodes[0];
+  const appNode = appNodes[0];
+  const faqNode = faqNodes[0];
 
+  assert.equal(webNode.name, "SpeakMate AI");
+  assert.equal(webNode.alternateName, "SpeakMateAI");
+  assert.equal(webNode.url, "https://gen-lang-client-0077075850.web.app/");
+
+  assert.equal(appNode.name, "SpeakMate AI");
+  assert.equal(appNode.alternateName, "SpeakMateAI");
+  assert.equal(appNode.publisher?.name, "SpeakMate AI");
   assert.equal(appNode.aggregateRating, undefined, "Must not invent aggregateRating");
   assert.equal(appNode.review, undefined, "Must not invent reviews");
   assert.equal(appNode.softwareVersion, DEFAULT_SITE_DATA.versionName);
+
+  const titleMatch = html.match(/<title>([^<]+)<\/title>/);
+  const ogTitleMatch = html.match(/<meta property="og:title" content="([^"]+)"\s*\/>/);
+  const ogSiteNameMatch = html.match(/<meta property="og:site_name" content="([^"]+)"\s*\/>/);
+  const h1Matches = [...html.matchAll(/<h1[^>]*>([\s\S]*?)<\/h1>/g)];
+
+  assert.ok(titleMatch && /SpeakMate AI.*AI English Speaking Tutor/i.test(titleMatch[1]));
+  assert.equal(ogTitleMatch?.[1], titleMatch?.[1]);
+  assert.equal(ogSiteNameMatch?.[1], webNode.name);
+  assert.equal(h1Matches.length, 1, "Expected exactly one visible H1 on homepage");
+  const h1Text = h1Matches[0][1].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+  assert.match(h1Text, /^SpeakMate AI\s+AI English Speaking Tutor$/);
 
   const prices = appNode.offers.map((o) => `${o.price}:${o.priceCurrency}`);
   assert.deepEqual(prices, ["0:INR", "1:INR", "49:INR", "99:INR", "799:INR"]);

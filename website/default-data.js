@@ -12,7 +12,7 @@ export const DEFAULT_SITE_DATA = {
   appName: "SpeakMate AI",
   tagline: "Speak English with confidence. Learn with heart, বাংলা & हिन्दी clarity.",
   shortDescription:
-    "Your native Android AI English speaking coach featuring a 3D animated tutor with live emotions, realistic HD voice calls, 60-Second Fluency X-Ray, Bengali & Hindi language coaching, and 120 structured CEFR lessons.",
+    "SpeakMate AI is your native Android AI English speaking tutor featuring 3D animated tutors with live emotions, realistic HD voice calls, 60-Second Fluency X-Ray, Bengali & Hindi language coaching, and 120 structured CEFR lessons.",
   category: "Education & Language Learning",
   packageName: "com.aistudio.speakmate.kqzmxp",
   logoUrl: "assets/logo-192.png",
