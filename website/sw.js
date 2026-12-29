@@ -1,7 +1,7 @@
-/* SpeakMate AI Official Website Service Worker (v2)
+/* SpeakMate AI Official Website Service Worker (v3)
  * Network-first for HTML/JS/CSS so updates and Firebase config changes go live immediately.
  * Cache-first for static images/icons.
- * Never caches APK binaries, Firebase reserved endpoints (/__/), or cross-origin requests.
+ * Never caches APK binaries, sitemap.xml, robots.txt, app-update.json, Firebase reserved endpoints (/__/), or cross-origin requests.
  */
 const CACHE_NAME = "speakmate-site-v3";
 const SHELL_ASSETS = [

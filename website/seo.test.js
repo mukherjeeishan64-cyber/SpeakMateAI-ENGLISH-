@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_SITE_DATA } from "./default-data.js";
@@ -27,16 +28,25 @@ test("robots.txt allows crawling and points to canonical sitemap.xml", () => {
   assert.doesNotMatch(robots, /Disallow:\s*\/$/m);
 });
 
-test("firebase.json configures explicit MIME types and cache rules for SEO files", () => {
+test("firebase.json configures explicit MIME types, redirects, and cache rules without blocking sitemap.xml", () => {
   const fb = JSON.parse(read("firebase.json"));
   assert.equal(fb.hosting.public, ".");
   assert.equal(fb.hosting.cleanUrls, true);
   assert.equal(fb.hosting.trailingSlash, false);
   assert.ok(fb.hosting.ignore.includes("*.test.js"));
+  assert.ok(fb.hosting.ignore.includes("*.example.js"));
+  assert.ok(!fb.hosting.ignore.includes("sitemap.xml"));
+  assert.ok(!fb.hosting.ignore.includes("robots.txt"));
+
+  const rewrites = fb.hosting.rewrites || [];
+  assert.ok(!rewrites.some((r) => r.source === "**" || r.source === "/**"), "Catch-all SPA rewrite must not swallow static XML files");
+
+  const redirects = fb.hosting.redirects || [];
+  assert.ok(redirects.some((r) => r.source === "/sitemap.xml/" && r.destination === "/sitemap.xml" && r.type === 301));
 
   const headerFor = (src) => fb.hosting.headers.find((h) => h.source === src)?.headers || [];
   const sitemapHeaders = Object.fromEntries(headerFor("sitemap.xml").map((h) => [h.key.toLowerCase(), h.value]));
-  assert.match(sitemapHeaders["content-type"] || "", /^application\/xml/i);
+  assert.match(sitemapHeaders["content-type"] || "", /^(application|text)\/xml/i);
   assert.match(sitemapHeaders["cache-control"] || "", /no-cache|must-revalidate/i);
 
   const robotsHeaders = Object.fromEntries(headerFor("robots.txt").map((h) => [h.key.toLowerCase(), h.value]));
@@ -131,5 +141,87 @@ test("all internal #anchor links point to existing element IDs in index.html", (
   assert.ok(hrefs.length > 0);
   for (const target of hrefs) {
     assert.ok(ids.has(target), `Missing target id="${target}" for internal link #${target}`);
+  }
+});
+
+test("HTTP server configured from website/firebase.json serves /sitemap.xml with HTTP 200 and application/xml", async () => {
+  const fb = JSON.parse(read("firebase.json"));
+  const publicRoot = path.resolve(__dirname, fb.hosting.public);
+  const defaultMime = {
+    ".html": "text/html; charset=utf-8",
+    ".xml": "application/xml; charset=utf-8",
+    ".txt": "text/plain; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+    ".webmanifest": "application/manifest+json; charset=utf-8",
+    ".js": "application/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8"
+  };
+
+  const isIgnored = (rel) =>
+    fb.hosting.ignore.some((pattern) => {
+      if (pattern === rel) return true;
+      if (pattern === "*.test.js" && rel.endsWith(".test.js")) return true;
+      if (pattern === "*.example.js" && rel.endsWith(".example.js")) return true;
+      if (pattern === "*.rules" && rel.endsWith(".rules")) return true;
+      if (pattern === "*.sh" && rel.endsWith(".sh")) return true;
+      if (pattern === "**/.*" && rel.startsWith(".")) return true;
+      return false;
+    });
+
+  const server = http.createServer((req, res) => {
+    const reqPath = (req.url || "/").split("?")[0];
+    const redirectRule = (fb.hosting.redirects || []).find((r) => r.source === reqPath);
+    if (redirectRule) {
+      res.writeHead(redirectRule.type || 301, { Location: redirectRule.destination });
+      res.end();
+      return;
+    }
+
+    const relPath = reqPath === "/" ? "index.html" : reqPath.replace(/^\/+/, "");
+    const absPath = path.resolve(publicRoot, relPath);
+
+    if (!absPath.startsWith(publicRoot) || isIgnored(relPath) || !fs.existsSync(absPath) || fs.statSync(absPath).isDirectory()) {
+      res.writeHead(404, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(read("404.html"));
+      return;
+    }
+
+    const ext = path.extname(relPath);
+    const headers = { "Content-Type": defaultMime[ext] || "application/octet-stream" };
+    for (const rule of fb.hosting.headers || []) {
+      if (rule.source === relPath) {
+        for (const h of rule.headers) headers[h.key] = h.value;
+      }
+    }
+    res.writeHead(200, headers);
+    res.end(fs.readFileSync(absPath));
+  });
+
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const { port } = server.address();
+    const base = `http://127.0.0.1:${port}`;
+
+    const sitemapRes = await fetch(`${base}/sitemap.xml`, { redirect: "manual" });
+    assert.equal(sitemapRes.status, 200);
+    assert.match(sitemapRes.headers.get("content-type") || "", /^(application|text)\/xml/i);
+    const sitemapBody = await sitemapRes.text();
+    assert.match(sitemapBody, /<loc>https:\/\/gen-lang-client-0077075850\.web\.app\/<\/loc>/);
+    assert.doesNotMatch(sitemapBody, /Error 404/i);
+
+    const trailingSlashRes = await fetch(`${base}/sitemap.xml/`, { redirect: "manual" });
+    assert.equal(trailingSlashRes.status, 301);
+    assert.equal(trailingSlashRes.headers.get("location"), "/sitemap.xml");
+
+    const robotsRes = await fetch(`${base}/robots.txt`);
+    assert.equal(robotsRes.status, 200);
+    assert.match(robotsRes.headers.get("content-type") || "", /^text\/plain/i);
+    assert.match(await robotsRes.text(), /Sitemap:\s*https:\/\/gen-lang-client-0077075850\.web\.app\/sitemap\.xml/);
+
+    const missingRes = await fetch(`${base}/non-existent-route-check`);
+    assert.equal(missingRes.status, 404);
+    assert.match(await missingRes.text(), /Error 404/);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
   }
 });
