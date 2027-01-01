@@ -4,6 +4,7 @@ import {
   getFamGatewayApiKey,
   getGeminiApiKey,
   getModels,
+  getOrderExpiryMs,
   getPrimaryAdminEmail,
   getTrialCutoffMs,
   getWebhookUrl,
@@ -82,6 +83,7 @@ export function createWorkerHandlers(env = {}, overrides = {}) {
     allowLocalhostCors,
     primaryAdminEmail,
     getTrialCutoffMs: () => getTrialCutoffMs(env),
+    getOrderExpiryMs: () => getOrderExpiryMs(env),
     nowMs
   });
 

@@ -115,7 +115,9 @@ sealed interface PaymentFlowState {
     ) : PaymentFlowState
     data class Failed(
         val message: String,
-        val orderId: String = ""
+        val orderId: String = "",
+        val statusCode: String = "",
+        val title: String = ""
     ) : PaymentFlowState
 }
 
@@ -851,12 +853,79 @@ class SpeakMateViewModel(
         viewModelScope.launch {
             val res = FamGatewayApiClient.createOrder(plan.planId.ifBlank { plan.id })
             res.onSuccess { order ->
-                _paymentFlowState.value = PaymentFlowState.AwaitingPayment(order)
+                _paymentFlowState.value = PaymentFlowState.AwaitingPayment(
+                    order = order,
+                    statusMessage = FamGatewayApiClient.PaymentStatusUiMessages.PENDING
+                )
                 startPublicStatusPolling(order)
             }.onFailure { err ->
-                _paymentFlowState.value = PaymentFlowState.Failed(
-                    message = safeUiMessage(err.localizedMessage, "Could not start UPI checkout. Please try again.")
-                )
+                when (err) {
+                    is FamGatewayApiClient.PendingOrderConflictException -> {
+                        when (err.status) {
+                            "PAID" -> {
+                                repository.cache.invalidateSubscriptionState(currentUserId)
+                                refreshSubscriptionStatus(force = true)
+                                _paymentFlowState.value = PaymentFlowState.Success(
+                                    orderId = err.orderId,
+                                    tier = err.tier.ifBlank { plan.tier },
+                                    utr = err.utr,
+                                    expiresAtMs = err.expiresAtMs
+                                )
+                                _actionFeedback.value = FamGatewayApiClient.PaymentStatusUiMessages.PAID
+                            }
+                            "PENDING" -> {
+                                if (err.existingOrder != null) {
+                                    _paymentFlowState.value = PaymentFlowState.AwaitingPayment(
+                                        order = err.existingOrder,
+                                        statusMessage = FamGatewayApiClient.PaymentStatusUiMessages.PENDING
+                                    )
+                                    startPublicStatusPolling(err.existingOrder)
+                                } else {
+                                    _paymentFlowState.value = PaymentFlowState.Failed(
+                                        message = FamGatewayApiClient.PaymentStatusUiMessages.PENDING,
+                                        orderId = err.orderId,
+                                        statusCode = "PENDING",
+                                        title = "Payment Awaiting Confirmation"
+                                    )
+                                }
+                            }
+                            "PROCESSING" -> {
+                                _paymentFlowState.value = PaymentFlowState.Failed(
+                                    message = FamGatewayApiClient.PaymentStatusUiMessages.PROCESSING,
+                                    orderId = err.orderId,
+                                    statusCode = "PROCESSING",
+                                    title = "Payment Confirmation Pending"
+                                )
+                            }
+                            "EXPIRED" -> {
+                                _paymentFlowState.value = PaymentFlowState.Failed(
+                                    message = FamGatewayApiClient.PaymentStatusUiMessages.EXPIRED,
+                                    orderId = "",
+                                    statusCode = "EXPIRED",
+                                    title = "Payment Session Expired"
+                                )
+                            }
+                            "FAILED" -> {
+                                _paymentFlowState.value = PaymentFlowState.Failed(
+                                    message = FamGatewayApiClient.PaymentStatusUiMessages.FAILED,
+                                    orderId = "",
+                                    statusCode = "FAILED",
+                                    title = "Payment Unsuccessful"
+                                )
+                            }
+                            else -> {
+                                _paymentFlowState.value = PaymentFlowState.Failed(
+                                    message = safeUiMessage(err.localizedMessage, "Could not start UPI checkout. Please try again.")
+                                )
+                            }
+                        }
+                    }
+                    else -> {
+                        _paymentFlowState.value = PaymentFlowState.Failed(
+                            message = safeUiMessage(err.localizedMessage, "Could not start UPI checkout. Please try again.")
+                        )
+                    }
+                }
             }
         }
     }
@@ -869,31 +938,24 @@ class SpeakMateViewModel(
                 delay(4_000L)
                 val poll = FamGatewayApiClient.pollPublicStatus(order.orderId).getOrNull() ?: continue
                 when (poll.status) {
-                    "success", "completed", "paid" -> {
+                    "success", "completed", "paid", "expired", "failed" -> {
                         // NEVER grant Premium directly from polling — trigger authoritative server verify
+                        // so server reconciles PAID / EXPIRED / FAILED and releases locks safely.
                         verifyActiveOrderNow(order.orderId)
                         return@launch
                     }
-                    "expired" -> {
-                        _paymentFlowState.value = PaymentFlowState.Failed(
-                            message = "This UPI payment session expired. Please generate a fresh QR code to pay.",
-                            orderId = order.orderId
-                        )
-                        return@launch
-                    }
-                    "failed" -> {
-                        _paymentFlowState.value = PaymentFlowState.Failed(
-                            message = "Payment failed or was declined. No amount was deducted if cancelled.",
-                            orderId = order.orderId
-                        )
-                        return@launch
+                    "processing", "in_progress", "verifying", "authorized", "initiated" -> {
+                        val current = _paymentFlowState.value
+                        if (current is PaymentFlowState.AwaitingPayment && current.order.orderId == order.orderId) {
+                            _paymentFlowState.value = current.copy(
+                                statusMessage = FamGatewayApiClient.PaymentStatusUiMessages.PROCESSING
+                            )
+                        }
                     }
                 }
             }
-            _paymentFlowState.value = PaymentFlowState.Failed(
-                message = "Payment session timed out after 10 minutes. If money was deducted, tap Verify Again or contact support with Order ID ${order.orderId}.",
-                orderId = order.orderId
-            )
+            // Reconcile server-side when timer elapses instead of assuming client-side expiry.
+            verifyActiveOrderNow(order.orderId)
         }
     }
 
@@ -914,36 +976,77 @@ class SpeakMateViewModel(
                             utr = v.utr,
                             expiresAtMs = v.expiresAtMs
                         )
-                        _actionFeedback.value = if (v.tier == "TRIAL_1DAY") {
-                            "Payment verified! Your One-Day Trial is now active."
-                        } else {
-                            "Payment verified! SpeakMate AI Premium is now active."
-                        }
+                        _actionFeedback.value = FamGatewayApiClient.PaymentStatusUiMessages.PAID
+                    }
+                    "PROCESSING" -> {
+                        _paymentFlowState.value = PaymentFlowState.Failed(
+                            message = v.message.ifBlank { FamGatewayApiClient.PaymentStatusUiMessages.PROCESSING },
+                            orderId = orderId,
+                            statusCode = "PROCESSING",
+                            title = "Payment Confirmation Pending"
+                        )
                     }
                     "EXPIRED" -> {
                         _paymentFlowState.value = PaymentFlowState.Failed(
-                            message = "Order $orderId expired before payment confirmation.",
-                            orderId = orderId
+                            message = v.message.ifBlank { FamGatewayApiClient.PaymentStatusUiMessages.EXPIRED },
+                            orderId = "",
+                            statusCode = "EXPIRED",
+                            title = "Payment Session Expired"
                         )
                     }
                     "FAILED" -> {
                         _paymentFlowState.value = PaymentFlowState.Failed(
-                            message = "Payment verification failed for order $orderId.",
-                            orderId = orderId
+                            message = v.message.ifBlank { FamGatewayApiClient.PaymentStatusUiMessages.FAILED },
+                            orderId = "",
+                            statusCode = "FAILED",
+                            title = "Payment Unsuccessful"
                         )
                     }
                     else -> {
                         _paymentFlowState.value = PaymentFlowState.Failed(
-                            message = v.message.ifBlank { "Payment not confirmed yet. If you just paid, wait 10–20 seconds and tap Check Again." },
-                            orderId = orderId
+                            message = v.message.ifBlank { FamGatewayApiClient.PaymentStatusUiMessages.PENDING },
+                            orderId = orderId,
+                            statusCode = "PENDING",
+                            title = "Payment Awaiting Confirmation"
                         )
                     }
                 }
             }.onFailure { err ->
-                _paymentFlowState.value = PaymentFlowState.Failed(
-                    message = safeUiMessage(err.localizedMessage, "Could not verify payment right now."),
-                    orderId = orderId
-                )
+                when (err) {
+                    is FamGatewayApiClient.PendingOrderConflictException -> {
+                        when (err.status) {
+                            "EXPIRED" -> _paymentFlowState.value = PaymentFlowState.Failed(
+                                message = FamGatewayApiClient.PaymentStatusUiMessages.EXPIRED,
+                                orderId = "",
+                                statusCode = "EXPIRED",
+                                title = "Payment Session Expired"
+                            )
+                            "FAILED" -> _paymentFlowState.value = PaymentFlowState.Failed(
+                                message = FamGatewayApiClient.PaymentStatusUiMessages.FAILED,
+                                orderId = "",
+                                statusCode = "FAILED",
+                                title = "Payment Unsuccessful"
+                            )
+                            "PROCESSING" -> _paymentFlowState.value = PaymentFlowState.Failed(
+                                message = FamGatewayApiClient.PaymentStatusUiMessages.PROCESSING,
+                                orderId = orderId,
+                                statusCode = "PROCESSING",
+                                title = "Payment Confirmation Pending"
+                            )
+                            else -> _paymentFlowState.value = PaymentFlowState.Failed(
+                                message = safeUiMessage(err.localizedMessage, FamGatewayApiClient.PaymentStatusUiMessages.PENDING),
+                                orderId = orderId,
+                                statusCode = err.status
+                            )
+                        }
+                    }
+                    else -> {
+                        _paymentFlowState.value = PaymentFlowState.Failed(
+                            message = safeUiMessage(err.localizedMessage, "Could not verify payment right now."),
+                            orderId = orderId
+                        )
+                    }
+                }
             }
         }
     }

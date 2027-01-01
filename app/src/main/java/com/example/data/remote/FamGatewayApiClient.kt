@@ -115,6 +115,59 @@ object FamGatewayApiClient {
         return IllegalStateException(message, error)
     }
 
+    object PaymentStatusUiMessages {
+        const val PENDING = "Payment is awaiting confirmation."
+        const val PROCESSING = "Payment confirmation is still pending."
+        const val EXPIRED = "Payment session expired. You can try again."
+        const val FAILED = "Payment was unsuccessful. Try again."
+        const val PAID = "Payment successfully verified."
+
+        fun forStatus(rawStatus: String?): String = when (rawStatus.orEmpty().trim().uppercase()) {
+            "PAID", "SUCCESS", "COMPLETED" -> PAID
+            "PROCESSING", "IN_PROGRESS", "VERIFYING", "AUTHORIZED", "INITIATED" -> PROCESSING
+            "EXPIRED", "TIMEOUT", "TIMED_OUT" -> EXPIRED
+            "FAILED", "CANCELLED", "DECLINED", "REJECTED", "ERROR" -> FAILED
+            else -> PENDING
+        }
+
+        fun isProcessingStatus(rawStatus: String?): Boolean = when (rawStatus.orEmpty().trim().uppercase()) {
+            "PROCESSING", "IN_PROGRESS", "VERIFYING", "AUTHORIZED", "INITIATED" -> true
+            else -> false
+        }
+    }
+
+    class PendingOrderConflictException(
+        override val message: String,
+        val status: String,
+        val orderId: String = "",
+        val existingOrder: CreatedOrderResponse? = null,
+        val tier: String = "",
+        val utr: String = "",
+        val expiresAtMs: Long? = null
+    ) : IllegalStateException(message)
+
+    internal fun parseCreatedOrderResponse(
+        o: JSONObject,
+        defaultPlanId: String = ""
+    ): CreatedOrderResponse {
+        val baseAmount = o.optDouble("amountInr", 0.0)
+        return CreatedOrderResponse(
+            orderId = o.getString("orderId"),
+            planId = o.optString("planId", defaultPlanId),
+            planName = o.optString("planName", "Premium"),
+            tier = o.optString("tier", "PREMIUM_MONTHLY"),
+            amountInr = baseAmount,
+            payableAmountInr = o.optDouble("payableAmountInr", baseAmount),
+            durationDays = o.optLong("durationDays", 30L),
+            qrUrl = o.optString("qrUrl"),
+            checkoutUrl = o.optString("checkoutUrl"),
+            upiId = o.optString("upiId"),
+            upiIntent = o.optString("upiIntent"),
+            expiresAtIst = o.optString("expiresAtIst"),
+            expiresAtMs = o.optLong("expiresAtMs", System.currentTimeMillis() + 900_000L)
+        )
+    }
+
     internal fun parseValidatedResponse(httpCode: Int, isSuccessful: Boolean, raw: String): JSONObject {
         val json = try {
             if (raw.isBlank()) null else JSONObject(raw)
@@ -125,6 +178,31 @@ object FamGatewayApiClient {
             return json
         }
         val serverErr = json?.optString("error").orEmpty().trim()
+        if (httpCode == 409 && json != null) {
+            val conflictStatus = json.optString("status", "").trim().uppercase()
+            if (conflictStatus in setOf("PENDING", "PROCESSING", "PAID", "EXPIRED", "FAILED")) {
+                val orderObj = json.optJSONObject("order")
+                val existingOrder = if (orderObj != null && orderObj.optString("orderId").isNotBlank()) {
+                    runCatching { parseCreatedOrderResponse(orderObj) }.getOrNull()
+                } else {
+                    null
+                }
+                val expiresRaw = if (json.has("expiresAtMs") && !json.isNull("expiresAtMs")) {
+                    json.optLong("expiresAtMs")
+                } else {
+                    existingOrder?.expiresAtMs
+                }
+                throw PendingOrderConflictException(
+                    message = serverErr.ifBlank { PaymentStatusUiMessages.forStatus(conflictStatus) },
+                    status = conflictStatus,
+                    orderId = json.optString("orderId", existingOrder?.orderId.orEmpty()),
+                    existingOrder = existingOrder,
+                    tier = json.optString("tier", existingOrder?.tier.orEmpty()),
+                    utr = json.optString("utr", ""),
+                    expiresAtMs = expiresRaw
+                )
+            }
+        }
         val message = when {
             isSuccessful && json == null ->
                 "Payment server returned an invalid response. Please try again later."
@@ -210,7 +288,7 @@ object FamGatewayApiClient {
     }
 
     data class VerifyOrderResponse(
-        val status: String, // "PAID" | "PENDING" | "EXPIRED" | "FAILED"
+        val status: String, // "PAID" | "PENDING" | "PROCESSING" | "EXPIRED" | "FAILED"
         val orderId: String,
         val tier: String = "",
         val utr: String = "",
@@ -219,7 +297,7 @@ object FamGatewayApiClient {
     )
 
     data class PublicPollResult(
-        val status: String, // "pending" | "success" | "expired" | "failed"
+        val status: String, // "pending" | "processing" | "success" | "expired" | "failed"
         val utr: String = ""
     )
 
@@ -360,21 +438,7 @@ object FamGatewayApiClient {
         requirePaymentsEnabled()
         val json = postAuthedJson("createFamOrder", JSONObject().put("planId", planId))
         val o = json.getJSONObject("order")
-        CreatedOrderResponse(
-            orderId = o.getString("orderId"),
-            planId = o.optString("planId", planId),
-            planName = o.optString("planName", "Premium"),
-            tier = o.optString("tier", "PREMIUM_MONTHLY"),
-            amountInr = o.optDouble("amountInr", 0.0),
-            payableAmountInr = o.optDouble("payableAmountInr", o.optDouble("amountInr", 0.0)),
-            durationDays = o.optLong("durationDays", 30L),
-            qrUrl = o.optString("qrUrl"),
-            checkoutUrl = o.optString("checkoutUrl"),
-            upiId = o.optString("upiId"),
-            upiIntent = o.optString("upiIntent"),
-            expiresAtIst = o.optString("expiresAtIst"),
-            expiresAtMs = o.optLong("expiresAtMs", System.currentTimeMillis() + 600_000L)
-        )
+        parseCreatedOrderResponse(o, defaultPlanId = planId)
     }
 
     /**

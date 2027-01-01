@@ -179,6 +179,18 @@ export function getTrialCutoffMs(env = {}) {
   return Number.isFinite(ms) ? ms : Number.NaN;
 }
 
+export const DEFAULT_ORDER_EXPIRY_MINUTES = 15;
+
+export function getOrderExpiryMs(env = {}) {
+  const raw = String(env?.ORDER_EXPIRY_MINUTES || "").trim();
+  if (!raw) return DEFAULT_ORDER_EXPIRY_MINUTES * 60 * 1000;
+  const mins = Number(raw);
+  if (!Number.isFinite(mins) || mins < 1 || mins > 1440) {
+    return DEFAULT_ORDER_EXPIRY_MINUTES * 60 * 1000;
+  }
+  return Math.floor(mins * 60 * 1000);
+}
+
 export function getAdminDailyAiLimit(env = {}) {
   const raw = String(env?.ADMIN_DAILY_AI_LIMIT || "").trim();
   if (!raw) return null;

@@ -6,6 +6,7 @@ import {
   canChangePlanAvailability,
   computeStackedExpiry,
   evaluateTrialEligibility,
+  getPaymentStatusMessage,
   isPaidOrTrialTier,
   normalizeFamGatewayStatus,
   resolveEffectiveSubscription,
@@ -38,11 +39,55 @@ export function createPaymentService({
   allowLocalhostCors = () => false,
   primaryAdminEmail = "ishanmukherjee60@gmail.com",
   getTrialCutoffMs = () => null,
+  getOrderExpiryMs = () => 15 * 60 * 1000,
   nowMs = () => Date.now(),
   logWarn = console.warn,
   logError = console.error
 }) {
-  const TRIAL_LOCK_MS = 10 * 60 * 1000;
+  const DEFAULT_ORDER_EXPIRY_MS = 15 * 60 * 1000;
+  const CREATING_LOCK_MS = 60 * 1000;
+  const CRON_ORDER_RECONCILE_LIMIT = 15;
+
+  function resolveOrderExpiryMs() {
+    const raw = typeof getOrderExpiryMs === "function" ? Number(getOrderExpiryMs()) : DEFAULT_ORDER_EXPIRY_MS;
+    if (!Number.isFinite(raw) || raw < 60_000) return DEFAULT_ORDER_EXPIRY_MS;
+    return Math.floor(raw);
+  }
+
+  function extractOrderExpiryMs(order, fallbackExpiryMs = 0) {
+    if (!order) return 0;
+    if (order.expiresAt && isTimestamp(order.expiresAt)) return order.expiresAt.toMillis();
+    if (typeof order.expiresAt?.toMillis === "function") return order.expiresAt.toMillis();
+    if (typeof order.expiresAtMs === "number" && Number.isFinite(order.expiresAtMs)) return order.expiresAtMs;
+    if (fallbackExpiryMs > 0) {
+      const createdMs =
+        order.createdAt && isTimestamp(order.createdAt)
+          ? order.createdAt.toMillis()
+          : (typeof order.createdAt?.toMillis === "function" ? order.createdAt.toMillis() : 0);
+      if (createdMs > 0) return createdMs + fallbackExpiryMs;
+    }
+    return 0;
+  }
+
+  function buildClientOrderPayload(order, orderId) {
+    if (!order || !orderId) return null;
+    const expMs = extractOrderExpiryMs(order);
+    return {
+      orderId,
+      planId: safeString(order.planId, 40),
+      planName: safeString(order.planName, 60),
+      tier: safeString(order.tier, 32),
+      amountInr: Number(order.amountInr || 0),
+      payableAmountInr: Number(order.payableAmountInr ?? order.amountInr ?? 0),
+      durationDays: Number(order.durationDays || 1),
+      qrUrl: safeString(order.qrUrl, 500),
+      checkoutUrl: safeString(order.checkoutUrl, 500),
+      upiId: safeString(order.upiId, 120),
+      upiIntent: safeString(order.upiIntent, 600),
+      expiresAtIst: safeString(order.expiresAtIst, 40),
+      expiresAtMs: expMs
+    };
+  }
 
   function trialIneligibilityMessage(reason) {
     if (reason === "trial_already_used") {
@@ -273,10 +318,19 @@ export function createPaymentService({
     if (status >= 500) {
       logError("Backend error", { message: err?.message });
     }
-    res.status(status).json({
+    const payload = {
       ok: false,
       error: status >= 500 ? "Server error. Please try again." : (err?.message || "Request failed.")
-    });
+    };
+    if (status < 500) {
+      if (err?.orderStatus) payload.status = err.orderStatus;
+      if (err?.orderId) payload.orderId = err.orderId;
+      if (err?.orderPayload) payload.order = err.orderPayload;
+      if (err?.tier) payload.tier = err.tier;
+      if (err?.utr) payload.utr = err.utr;
+      if (err?.expiresAtMs) payload.expiresAtMs = err.expiresAtMs;
+    }
+    res.status(status).json(payload);
   }
 
   async function ensureDefaultPlansExist() {
@@ -326,7 +380,28 @@ export function createPaymentService({
           orderId,
           uid: order.uid,
           tier: order.tier,
+          utr: order.utr || "",
           expiresAtMs: order.grantedExpiresAtMs || null
+        };
+      }
+
+      if (order.status === "EXPIRED" || order.status === "FAILED") {
+        tx.set(db.collection("payment_security_events").doc(), {
+          type: order.status === "EXPIRED"
+            ? "EXPIRED_ORDER_FULFILLMENT_BLOCKED"
+            : "FAILED_ORDER_FULFILLMENT_BLOCKED",
+          orderId,
+          uid: order.uid,
+          orderStatus: order.status,
+          utr: cleanUtr,
+          source,
+          createdAt: serverTimestamp()
+        });
+        return {
+          status: order.status === "EXPIRED" ? "order_expired" : "order_failed",
+          orderId,
+          uid: order.uid,
+          tier: order.tier
         };
       }
 
@@ -584,6 +659,233 @@ export function createPaymentService({
     }
   }
 
+  async function applyOrderStatusTransition({
+    orderId,
+    orderRef,
+    nextStatus,
+    extraFields = {}
+  }) {
+    return await db.runTransaction(async (tx) => {
+      const snap = await tx.get(orderRef);
+      if (!snap.exists) {
+        return { outcome: "order_not_found" };
+      }
+      const fresh = snap.data();
+      const currentStatus = String(fresh.status || "PENDING").trim().toUpperCase();
+      if (currentStatus === "PAID") {
+        return {
+          outcome: "already_paid",
+          order: fresh
+        };
+      }
+      if (
+        (currentStatus === "EXPIRED" || currentStatus === "FAILED") &&
+        (nextStatus === "EXPIRED" || nextStatus === "FAILED" || nextStatus === "PROCESSING")
+      ) {
+        const isTrial = fresh.tier === TRIAL_TIER;
+        const lockRef = isTrial && fresh.uid
+          ? db.collection("pending_trial_locks").doc(fresh.uid)
+          : (fresh.uid && fresh.planId ? db.collection("pending_plan_locks").doc(`${fresh.uid}_${fresh.planId}`) : null);
+        if (lockRef) {
+          const lockSnap = await tx.get(lockRef);
+          if (lockSnap.exists && lockSnap.data().orderId === orderId) {
+            tx.delete(lockRef);
+          }
+        }
+        return { outcome: "already_terminal", status: currentStatus, order: fresh };
+      }
+
+      const isTrial = fresh.tier === TRIAL_TIER;
+      const lockRef = isTrial && fresh.uid
+        ? db.collection("pending_trial_locks").doc(fresh.uid)
+        : (fresh.uid && fresh.planId ? db.collection("pending_plan_locks").doc(`${fresh.uid}_${fresh.planId}`) : null);
+      const lockSnap = lockRef ? await tx.get(lockRef) : null;
+
+      tx.update(orderRef, {
+        status: nextStatus,
+        ...extraFields,
+        updatedAt: serverTimestamp()
+      });
+
+      if (nextStatus === "EXPIRED" || nextStatus === "FAILED") {
+        if (lockRef && lockSnap?.exists && lockSnap.data().orderId === orderId) {
+          tx.delete(lockRef);
+        }
+      } else if (nextStatus === "PROCESSING" && lockRef && lockSnap?.exists && lockSnap.data().orderId === orderId) {
+        const extendedMs = nowMs() + resolveOrderExpiryMs();
+        tx.update(lockRef, {
+          status: "PROCESSING",
+          expiresAtMs: extendedMs,
+          expiresAt: fromMillis(extendedMs),
+          updatedAt: serverTimestamp()
+        });
+      }
+
+      return { outcome: "updated", status: nextStatus, order: { ...fresh, status: nextStatus } };
+    });
+  }
+
+  async function reconcileOrderWithGateway({
+    orderId,
+    orderRef,
+    order,
+    apiKey,
+    now = nowMs(),
+    orderExpiryMs = resolveOrderExpiryMs(),
+    source = "reconcile"
+  }) {
+    const currentStatus = String(order?.status || "PENDING").trim().toUpperCase();
+    if (currentStatus === "PAID") {
+      return {
+        status: "PAID",
+        orderId,
+        tier: order.tier,
+        utr: order.utr || "",
+        expiresAtMs: order.grantedExpiresAtMs || null
+      };
+    }
+    if (currentStatus === "EXPIRED" || currentStatus === "FAILED") {
+      if (order.tier === TRIAL_TIER && order.uid) {
+        await releaseTrialLockIfOwned(order.uid, orderId);
+      } else if (order.uid && order.planId) {
+        await releasePlanLockIfOwned(order.uid, order.planId, orderId);
+      }
+      return { status: currentStatus, orderId, tier: order.tier };
+    }
+    if (!apiKey) {
+      return { status: currentStatus, orderId, tier: order.tier, gatewayUnavailable: true };
+    }
+
+    const verifyUrl =
+      `${FAMGATEWAY_BASE_URL}/api/verify-order.php?order_id=${encodeURIComponent(orderId)}`;
+    let fgRes;
+    try {
+      fgRes = await fetchFamGatewayJson(verifyUrl, {
+        method: "GET",
+        headers: { "X-Api-Key": apiKey }
+      });
+    } catch {
+      return { status: currentStatus, orderId, tier: order.tier, gatewayUnavailable: true };
+    }
+
+    if (!fgRes.ok || !fgRes.json) {
+      const orderExpMs = extractOrderExpiryMs(order, orderExpiryMs);
+      if (fgRes.status === 404 && orderExpMs > 0 && orderExpMs <= now) {
+        const tr = await applyOrderStatusTransition({
+          orderId,
+          orderRef,
+          nextStatus: "EXPIRED",
+          extraFields: {
+            expiryReason: "GATEWAY_NOT_FOUND_AFTER_TIMEOUT",
+            expiredAt: serverTimestamp()
+          }
+        });
+        if (tr.outcome === "already_paid") {
+          return {
+            status: "PAID",
+            orderId,
+            tier: tr.order.tier,
+            utr: tr.order.utr || "",
+            expiresAtMs: tr.order.grantedExpiresAtMs || null
+          };
+        }
+        return { status: tr.status || "EXPIRED", orderId, tier: order.tier };
+      }
+      return { status: currentStatus, orderId, tier: order.tier, gatewayUnavailable: true };
+    }
+
+    const normalized = normalizeFamGatewayStatus(fgRes.json);
+    const payloadData = fgRes.json.data || fgRes.json;
+
+    if (normalized === "PAID") {
+      const fulfillRes = await fulfillVerifiedOrder({
+        orderId,
+        reportedAmount: payloadData.amount,
+        reportedPayableAmount: payloadData.payable_amount,
+        utr: payloadData.utr,
+        gatewayTxnId: payloadData.transaction_id,
+        senderName: payloadData.sender_name,
+        paymentTime: payloadData.payment_time,
+        source
+      });
+      return { ...fulfillRes, gatewayStatus: "PAID", payloadData };
+    }
+
+    if (normalized === "PROCESSING") {
+      const tr = await applyOrderStatusTransition({
+        orderId,
+        orderRef,
+        nextStatus: "PROCESSING",
+        extraFields: { lastGatewayCheckAt: serverTimestamp() }
+      });
+      if (tr.outcome === "already_paid") {
+        return {
+          status: "PAID",
+          orderId,
+          tier: tr.order.tier,
+          utr: tr.order.utr || "",
+          expiresAtMs: tr.order.grantedExpiresAtMs || null
+        };
+      }
+      return { status: tr.status || "PROCESSING", orderId, tier: order.tier };
+    }
+
+    if (normalized === "EXPIRED" || normalized === "FAILED") {
+      const extraFields = normalized === "EXPIRED"
+        ? { expiredAt: serverTimestamp(), expiryReason: "GATEWAY_EXPIRED" }
+        : {
+            failedAt: serverTimestamp(),
+            failureReason: safeString(payloadData.reason || payloadData.message || "GATEWAY_FAILED", 80)
+          };
+      const tr = await applyOrderStatusTransition({
+        orderId,
+        orderRef,
+        nextStatus: normalized,
+        extraFields
+      });
+      if (tr.outcome === "already_paid") {
+        return {
+          status: "PAID",
+          orderId,
+          tier: tr.order.tier,
+          utr: tr.order.utr || "",
+          expiresAtMs: tr.order.grantedExpiresAtMs || null
+        };
+      }
+      return { status: tr.status || normalized, orderId, tier: order.tier };
+    }
+
+    const orderExpMs = extractOrderExpiryMs(order, orderExpiryMs);
+    if (orderExpMs > 0 && orderExpMs <= now) {
+      const tr = await applyOrderStatusTransition({
+        orderId,
+        orderRef,
+        nextStatus: "EXPIRED",
+        extraFields: {
+          expiryReason: "TIMEOUT_UNPAID",
+          expiredAt: serverTimestamp()
+        }
+      });
+      if (tr.outcome === "already_paid") {
+        return {
+          status: "PAID",
+          orderId,
+          tier: tr.order.tier,
+          utr: tr.order.utr || "",
+          expiresAtMs: tr.order.grantedExpiresAtMs || null
+        };
+      }
+      return { status: tr.status || "EXPIRED", orderId, tier: order.tier };
+    }
+
+    return {
+      status: currentStatus === "PROCESSING" ? "PROCESSING" : "PENDING",
+      orderId,
+      tier: order.tier,
+      expiresAtMs: orderExpMs || null
+    };
+  }
+
   async function handleCreateFamOrder(req, res) {
     if (applyCors(req, res)) return;
     if (req.method !== "POST") {
@@ -631,6 +933,7 @@ export function createPaymentService({
 
       const isTrial = plan.tier === TRIAL_TIER;
       const now = nowMs();
+      const orderExpiryMs = resolveOrderExpiryMs();
       const lockNonce = crypto.randomUUID();
       const lockRef = isTrial
         ? db.collection("pending_trial_locks").doc(decoded.uid)
@@ -643,6 +946,98 @@ export function createPaymentService({
           err.status = 503;
           throw err;
         }
+      }
+
+      // Pre-lock gateway reconciliation for existing PENDING/PROCESSING orders of this plan only
+      // (so expired unpaid orders self-heal and unrelated plans never block each other).
+      const [preLockSnap, prePendingSnap, preProcessingSnap] = await Promise.all([
+        lockRef.get(),
+        db
+          .collection("payment_orders")
+          .where("uid", "==", decoded.uid)
+          .where("planId", "==", plan.planId)
+          .where("status", "==", "PENDING")
+          .limit(50)
+          .get(),
+        db
+          .collection("payment_orders")
+          .where("uid", "==", decoded.uid)
+          .where("planId", "==", plan.planId)
+          .where("status", "==", "PROCESSING")
+          .limit(50)
+          .get()
+      ]);
+
+      const candidates = new Map();
+      for (const d of [...prePendingSnap.docs, ...preProcessingSnap.docs]) {
+        candidates.set(d.id, { ref: d.ref, data: d.data() });
+      }
+      if (preLockSnap.exists) {
+        const preLock = preLockSnap.data();
+        if (preLock?.orderId && !candidates.has(preLock.orderId)) {
+          const lockedRef = db.collection("payment_orders").doc(preLock.orderId);
+          const lockedSnap = await lockedRef.get();
+          if (lockedSnap.exists) {
+            candidates.set(lockedSnap.id, { ref: lockedRef, data: lockedSnap.data() });
+          }
+        }
+      }
+
+      for (const [candId, cand] of candidates.entries()) {
+        const candStatus = String(cand.data?.status || "").trim().toUpperCase();
+        const candExpMs = extractOrderExpiryMs(cand.data, orderExpiryMs);
+        const needsGatewayCheck =
+          candStatus === "PROCESSING" ||
+          (candStatus === "PENDING" && candExpMs > 0 && candExpMs <= now);
+
+        if (!needsGatewayCheck) {
+          continue;
+        }
+
+        const rec = await reconcileOrderWithGateway({
+          orderId: candId,
+          orderRef: cand.ref,
+          order: cand.data,
+          apiKey,
+          now,
+          orderExpiryMs,
+          source: "create-order-reconcile"
+        });
+
+        if (rec.status === "fulfilled" || rec.status === "already_processed" || rec.status === "PAID") {
+          if (isTrial) {
+            const err = new Error(trialIneligibilityMessage("trial_already_used"));
+            err.status = 403;
+            throw err;
+          }
+          const err = new Error(getPaymentStatusMessage("PAID"));
+          err.status = 409;
+          err.orderStatus = "PAID";
+          err.orderId = candId;
+          err.tier = rec.tier || plan.tier;
+          err.utr = rec.utr || "";
+          err.expiresAtMs = rec.expiresAtMs || null;
+          throw err;
+        }
+
+        if (rec.status === "PROCESSING") {
+          const err = new Error(getPaymentStatusMessage("PROCESSING"));
+          err.status = 409;
+          err.orderStatus = "PROCESSING";
+          err.orderId = candId;
+          err.orderPayload = buildClientOrderPayload(cand.data, candId);
+          throw err;
+        }
+
+        if (rec.gatewayUnavailable && candExpMs > 0 && candExpMs <= now) {
+          const err = new Error("Unable to confirm previous payment session with the gateway. Please verify or try again shortly.");
+          err.status = 503;
+          throw err;
+        }
+      }
+
+      if (isTrial) {
+        const cutoffRaw = getTrialCutoffMs();
         const cutoffMs = typeof cutoffRaw === "number" ? cutoffRaw : null;
         const authCreatedAtMs = cutoffMs !== null ? await resolveAuthCreatedAtMs(decoded.uid) : null;
 
@@ -659,15 +1054,38 @@ export function createPaymentService({
           .where("uid", "==", decoded.uid)
           .where("status", "==", "PAID")
           .limit(1);
+        const pendingTrialQuery = db
+          .collection("payment_orders")
+          .where("uid", "==", decoded.uid)
+          .where("planId", "==", plan.planId)
+          .where("status", "==", "PENDING")
+          .limit(50);
+        const processingTrialQuery = db
+          .collection("payment_orders")
+          .where("uid", "==", decoded.uid)
+          .where("planId", "==", plan.planId)
+          .where("status", "==", "PROCESSING")
+          .limit(50);
 
         await db.runTransaction(async (tx) => {
-          const [claimSnap, lockSnap, subSnap, userSubSnap, paidOrdersSnap, paidTxnsSnap] = await Promise.all([
+          const [
+            claimSnap,
+            lockSnap,
+            subSnap,
+            userSubSnap,
+            paidOrdersSnap,
+            paidTxnsSnap,
+            pendingSnap,
+            processingSnap
+          ] = await Promise.all([
             tx.get(claimRef),
             tx.get(lockRef),
             tx.get(subRef),
             tx.get(userSubRef),
             tx.get(paidOrdersQuery),
-            tx.get(paidTxnsQuery)
+            tx.get(paidTxnsQuery),
+            tx.get(pendingTrialQuery),
+            tx.get(processingTrialQuery)
           ]);
 
           const userSubTrialUsed = Boolean(userSubSnap.exists && userSubSnap.data()?.trialUsed === true);
@@ -685,6 +1103,29 @@ export function createPaymentService({
             throw err;
           }
 
+          if (!processingSnap.empty) {
+            const activeProc = processingSnap.docs[0];
+            const err = new Error(getPaymentStatusMessage("PROCESSING"));
+            err.status = 409;
+            err.orderStatus = "PROCESSING";
+            err.orderId = activeProc.id;
+            err.orderPayload = buildClientOrderPayload(activeProc.data(), activeProc.id);
+            throw err;
+          }
+
+          const activePending = pendingSnap.docs.find((d) => {
+            const exp = extractOrderExpiryMs(d.data());
+            return exp > now;
+          });
+          if (activePending) {
+            const err = new Error(`You already have a pending ₹1 Trial order (${activePending.id}). Complete payment or wait until it expires.`);
+            err.status = 409;
+            err.orderStatus = "PENDING";
+            err.orderId = activePending.id;
+            err.orderPayload = buildClientOrderPayload(activePending.data(), activePending.id);
+            throw err;
+          }
+
           if (lockSnap.exists) {
             const lock = lockSnap.data();
             const lockExpiresMs =
@@ -699,16 +1140,31 @@ export function createPaymentService({
                   err.status = 409;
                   throw err;
                 }
-                const lockedStatus = lockedOrderSnap.data().status;
+                const lockedOrder = lockedOrderSnap.data();
+                const lockedStatus = String(lockedOrder.status || "").toUpperCase();
                 if (lockedStatus === "PAID") {
                   const err = new Error(trialIneligibilityMessage("trial_already_used"));
                   err.status = 403;
                   throw err;
                 }
-                if (lockedStatus === "PENDING") {
-                  const err = new Error(`You already have a pending ₹1 Trial order (${lock.orderId}). Complete payment or wait until it expires.`);
+                if (lockedStatus === "PROCESSING") {
+                  const err = new Error(getPaymentStatusMessage("PROCESSING"));
                   err.status = 409;
+                  err.orderStatus = "PROCESSING";
+                  err.orderId = lock.orderId;
+                  err.orderPayload = buildClientOrderPayload(lockedOrder, lock.orderId);
                   throw err;
+                }
+                if (lockedStatus === "PENDING") {
+                  const orderExpMs = extractOrderExpiryMs(lockedOrder) || lockExpiresMs;
+                  if (orderExpMs > now) {
+                    const err = new Error(`You already have a pending ₹1 Trial order (${lock.orderId}). Complete payment or wait until it expires.`);
+                    err.status = 409;
+                    err.orderStatus = "PENDING";
+                    err.orderId = lock.orderId;
+                    err.orderPayload = buildClientOrderPayload(lockedOrder, lock.orderId);
+                    throw err;
+                  }
                 }
               } else {
                 const err = new Error("A trial payment session is already being created. Please wait a moment and try again.");
@@ -723,8 +1179,8 @@ export function createPaymentService({
             nonce: lockNonce,
             orderId: "",
             status: "CREATING",
-            expiresAtMs: now + TRIAL_LOCK_MS,
-            expiresAt: fromMillis(now + TRIAL_LOCK_MS),
+            expiresAtMs: now + CREATING_LOCK_MS,
+            expiresAt: fromMillis(now + CREATING_LOCK_MS),
             updatedAt: serverTimestamp()
           });
         });
@@ -735,20 +1191,40 @@ export function createPaymentService({
           .where("planId", "==", plan.planId)
           .where("status", "==", "PENDING")
           .limit(50);
+        const processingQuery = db
+          .collection("payment_orders")
+          .where("uid", "==", decoded.uid)
+          .where("planId", "==", plan.planId)
+          .where("status", "==", "PROCESSING")
+          .limit(50);
 
         await db.runTransaction(async (tx) => {
-          const [lockSnap, pendingSnap] = await Promise.all([
+          const [lockSnap, pendingSnap, processingSnap] = await Promise.all([
             tx.get(lockRef),
-            tx.get(pendingQuery)
+            tx.get(pendingQuery),
+            tx.get(processingQuery)
           ]);
 
+          if (!processingSnap.empty) {
+            const activeProc = processingSnap.docs[0];
+            const err = new Error(getPaymentStatusMessage("PROCESSING"));
+            err.status = 409;
+            err.orderStatus = "PROCESSING";
+            err.orderId = activeProc.id;
+            err.orderPayload = buildClientOrderPayload(activeProc.data(), activeProc.id);
+            throw err;
+          }
+
           const activePending = pendingSnap.docs.find((d) => {
-            const exp = d.data().expiresAt;
-            return exp && isTimestamp(exp) && exp.toMillis() > now;
+            const exp = extractOrderExpiryMs(d.data());
+            return exp > now;
           });
           if (activePending) {
             const err = new Error(`You already have a pending payment order (${activePending.id}) for ${plan.name}. Complete or verify it before creating another.`);
             err.status = 409;
+            err.orderStatus = "PENDING";
+            err.orderId = activePending.id;
+            err.orderPayload = buildClientOrderPayload(activePending.data(), activePending.id);
             throw err;
           }
 
@@ -766,10 +1242,36 @@ export function createPaymentService({
                   err.status = 409;
                   throw err;
                 }
-                if (lockedOrderSnap.data().status === "PENDING") {
-                  const err = new Error(`You already have a pending payment order (${lock.orderId}) for ${plan.name}. Complete or verify it before creating another.`);
+                const lockedOrder = lockedOrderSnap.data();
+                const lockedStatus = String(lockedOrder.status || "").toUpperCase();
+                if (lockedStatus === "PAID") {
+                  const err = new Error(getPaymentStatusMessage("PAID"));
                   err.status = 409;
+                  err.orderStatus = "PAID";
+                  err.orderId = lock.orderId;
+                  err.tier = lockedOrder.tier || plan.tier;
+                  err.utr = lockedOrder.utr || "";
+                  err.expiresAtMs = lockedOrder.grantedExpiresAtMs || null;
                   throw err;
+                }
+                if (lockedStatus === "PROCESSING") {
+                  const err = new Error(getPaymentStatusMessage("PROCESSING"));
+                  err.status = 409;
+                  err.orderStatus = "PROCESSING";
+                  err.orderId = lock.orderId;
+                  err.orderPayload = buildClientOrderPayload(lockedOrder, lock.orderId);
+                  throw err;
+                }
+                if (lockedStatus === "PENDING") {
+                  const orderExpMs = extractOrderExpiryMs(lockedOrder) || lockExpiresMs;
+                  if (orderExpMs > now) {
+                    const err = new Error(`You already have a pending payment order (${lock.orderId}) for ${plan.name}. Complete or verify it before creating another.`);
+                    err.status = 409;
+                    err.orderStatus = "PENDING";
+                    err.orderId = lock.orderId;
+                    err.orderPayload = buildClientOrderPayload(lockedOrder, lock.orderId);
+                    throw err;
+                  }
                 }
               } else {
                 const err = new Error(`A payment session for ${plan.name} is already being created. Please wait a moment and try again.`);
@@ -785,8 +1287,8 @@ export function createPaymentService({
             nonce: lockNonce,
             orderId: "",
             status: "CREATING",
-            expiresAtMs: now + TRIAL_LOCK_MS,
-            expiresAt: fromMillis(now + TRIAL_LOCK_MS),
+            expiresAtMs: now + CREATING_LOCK_MS,
+            expiresAt: fromMillis(now + CREATING_LOCK_MS),
             updatedAt: serverTimestamp()
           });
         });
@@ -849,7 +1351,7 @@ export function createPaymentService({
         throw err;
       }
 
-      const expiresAtMs = now + TRIAL_LOCK_MS;
+      const expiresAtMs = now + orderExpiryMs;
 
       const lockResult = await db.runTransaction(async (tx) => {
         const currentLockSnap = await tx.get(lockRef);
@@ -886,6 +1388,7 @@ export function createPaymentService({
           upiIntent: safeString(data.upi_intent, 600),
           createdAtIst: safeString(data.created_at_ist, 40),
           expiresAtIst: safeString(data.expires_at_ist, 40),
+          expiresAtMs,
           expiresAt: fromMillis(expiresAtMs),
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp()
@@ -963,14 +1466,32 @@ export function createPaymentService({
         throw err;
       }
 
-      if (order.status === "PAID") {
+      const currentStatus = String(order.status || "PENDING").trim().toUpperCase();
+      if (currentStatus === "PAID") {
         res.status(200).json({
           ok: true,
           status: "PAID",
           orderId,
           tier: order.tier,
           utr: order.utr || "",
-          expiresAtMs: order.grantedExpiresAtMs || null
+          expiresAtMs: order.grantedExpiresAtMs || null,
+          message: getPaymentStatusMessage("PAID")
+        });
+        return;
+      }
+
+      if (currentStatus === "EXPIRED" || currentStatus === "FAILED") {
+        if (order.tier === TRIAL_TIER && order.uid) {
+          await releaseTrialLockIfOwned(order.uid, orderId);
+        } else if (order.uid && order.planId) {
+          await releasePlanLockIfOwned(order.uid, order.planId, orderId);
+        }
+        res.status(200).json({
+          ok: true,
+          status: currentStatus,
+          orderId,
+          expiresAtMs: extractOrderExpiryMs(order) || null,
+          message: getPaymentStatusMessage(currentStatus)
         });
         return;
       }
@@ -982,49 +1503,56 @@ export function createPaymentService({
         throw err;
       }
 
-      const verifyUrl =
-        `${FAMGATEWAY_BASE_URL}/api/verify-order.php?order_id=${encodeURIComponent(orderId)}`;
-      const fgRes = await fetchFamGatewayJson(verifyUrl, {
-        method: "GET",
-        headers: { "X-Api-Key": apiKey }
+      const result = await reconcileOrderWithGateway({
+        orderId,
+        orderRef,
+        order,
+        apiKey,
+        now: nowMs(),
+        orderExpiryMs: resolveOrderExpiryMs(),
+        source: "verify-api"
       });
 
-      if (!fgRes.ok || !fgRes.json) {
+      if (result.gatewayUnavailable) {
         res.status(200).json({
           ok: true,
-          status: order.status || "PENDING",
+          status: currentStatus === "PROCESSING" ? "PROCESSING" : "PENDING",
           orderId,
-          message: "Payment verification is still pending. Please try again in a moment."
+          expiresAtMs: extractOrderExpiryMs(order) || null,
+          message: getPaymentStatusMessage(currentStatus === "PROCESSING" ? "PROCESSING" : "PENDING")
         });
         return;
       }
 
-      const normalized = normalizeFamGatewayStatus(fgRes.json);
-      const payloadData = fgRes.json.data || fgRes.json;
-
-      if (normalized === "PAID") {
-        const result = await fulfillVerifiedOrder({
+      if (result.status === "fulfilled" || result.status === "already_processed" || result.status === "PAID") {
+        res.status(200).json({
+          ok: true,
+          status: "PAID",
           orderId,
-          reportedAmount: payloadData.amount,
-          reportedPayableAmount: payloadData.payable_amount,
-          utr: payloadData.utr,
-          gatewayTxnId: payloadData.transaction_id,
-          senderName: payloadData.sender_name,
-          paymentTime: payloadData.payment_time,
-          source: "verify-api"
+          tier: result.tier || order.tier,
+          utr: result.utr || result.payloadData?.utr || "",
+          expiresAtMs: result.expiresAtMs || null,
+          message: getPaymentStatusMessage("PAID")
         });
+        return;
+      }
 
-        if (result.status === "fulfilled" || result.status === "already_processed") {
-          res.status(200).json({
-            ok: true,
-            status: "PAID",
-            orderId,
-            tier: result.tier,
-            utr: result.utr || payloadData.utr || "",
-            expiresAtMs: result.expiresAtMs
-          });
-          return;
-        }
+      if (result.status === "order_expired" || result.status === "order_failed") {
+        const st = result.status === "order_expired" ? "EXPIRED" : "FAILED";
+        res.status(409).json({
+          ok: false,
+          status: st,
+          orderId,
+          error: getPaymentStatusMessage(st)
+        });
+        return;
+      }
+
+      if (
+        result.status === "amount_mismatch" ||
+        result.status === "duplicate_utr" ||
+        result.status === "trial_already_used"
+      ) {
         res.status(409).json({
           ok: false,
           status: "FAILED",
@@ -1037,22 +1565,12 @@ export function createPaymentService({
         return;
       }
 
-      if (normalized === "EXPIRED" || normalized === "FAILED") {
-        await orderRef.update({
-          status: normalized,
-          updatedAt: serverTimestamp()
-        });
-        if (order.tier === TRIAL_TIER) {
-          await releaseTrialLockIfOwned(order.uid, orderId);
-        } else if (order.planId) {
-          await releasePlanLockIfOwned(order.uid, order.planId, orderId);
-        }
-      }
-
       res.status(200).json({
         ok: true,
-        status: normalized,
-        orderId
+        status: result.status,
+        orderId,
+        expiresAtMs: result.expiresAtMs ?? (extractOrderExpiryMs(order) || null),
+        message: getPaymentStatusMessage(result.status)
       });
     } catch (err) {
       sendError(res, err);
@@ -1090,12 +1608,43 @@ export function createPaymentService({
       }
 
       const eventName = safeString(payload.event, 60).toLowerCase();
+      const orderId = safeString(payload.order_id, 64);
+
+      if (eventName === "payment.failed" || eventName === "payment.expired") {
+        if (!orderId) {
+          res.status(400).json({ error: "Missing order_id" });
+          return;
+        }
+        const nextStatus = eventName === "payment.expired" ? "EXPIRED" : "FAILED";
+        const extraFields = nextStatus === "EXPIRED"
+          ? { expiredAt: serverTimestamp(), expiryReason: "WEBHOOK_EXPIRED" }
+          : {
+              failedAt: serverTimestamp(),
+              failureReason: safeString(payload.reason || payload.message || "WEBHOOK_FAILED", 80)
+            };
+        const tr = await applyOrderStatusTransition({
+          orderId,
+          orderRef: db.collection("payment_orders").doc(orderId),
+          nextStatus,
+          extraFields
+        });
+        if (tr.outcome === "order_not_found") {
+          res.status(404).json({ status: "order_not_found" });
+          return;
+        }
+        if (tr.outcome === "already_paid") {
+          res.status(200).json({ status: "already_processed", order_id: orderId });
+          return;
+        }
+        res.status(200).json({ status: tr.status.toLowerCase(), order_id: orderId });
+        return;
+      }
+
       if (eventName !== "payment.success") {
         res.status(200).json({ status: "ignored" });
         return;
       }
 
-      const orderId = safeString(payload.order_id, 64);
       if (!orderId) {
         res.status(400).json({ error: "Missing order_id" });
         return;
@@ -1119,7 +1668,9 @@ export function createPaymentService({
       if (
         result.status === "amount_mismatch" ||
         result.status === "duplicate_utr" ||
-        result.status === "trial_already_used"
+        result.status === "trial_already_used" ||
+        result.status === "order_expired" ||
+        result.status === "order_failed"
       ) {
         res.status(409).json({ status: result.status });
         return;
@@ -1478,8 +2029,10 @@ export function createPaymentService({
   async function runExpireSubscriptions() {
     const nowTs = nowTimestamp();
     const now = nowMs();
+    const apiKey = getApiKey();
+    const orderExpiryMs = resolveOrderExpiryMs();
 
-    const [expiredSubs, expiredUserSubs, staleOrders] = await Promise.all([
+    const [expiredSubs, expiredUserSubs, stalePendingOrders, staleProcessingOrders] = await Promise.all([
       db
         .collection("subscriptions")
         .where("active", "==", true)
@@ -1496,7 +2049,13 @@ export function createPaymentService({
         .collection("payment_orders")
         .where("status", "==", "PENDING")
         .where("expiresAt", "<=", nowTs)
-        .limit(200)
+        .limit(CRON_ORDER_RECONCILE_LIMIT)
+        .get(),
+      db
+        .collection("payment_orders")
+        .where("status", "==", "PROCESSING")
+        .where("expiresAt", "<=", nowTs)
+        .limit(CRON_ORDER_RECONCILE_LIMIT)
         .get()
     ]);
 
@@ -1595,30 +2154,66 @@ export function createPaymentService({
       }
     }
 
-    if (!staleOrders.empty) {
-      const batch = db.batch();
-      const trialOrdersToRelease = [];
-      const planOrdersToRelease = [];
-      for (const doc of staleOrders.docs) {
-        const order = doc.data();
-        batch.update(doc.ref, {
-          status: "EXPIRED",
-          updatedAt: serverTimestamp()
-        });
+    const staleOrderDocs = [];
+    const seenOrderIds = new Set();
+    for (const doc of [...stalePendingOrders.docs, ...staleProcessingOrders.docs]) {
+      if (seenOrderIds.has(doc.id)) continue;
+      seenOrderIds.add(doc.id);
+      staleOrderDocs.push(doc);
+    }
+
+    let expiredOrders = 0;
+    let fulfilledDelayedOrders = 0;
+    let processingOrders = 0;
+    let failedOrders = 0;
+    const trialOrdersToRelease = [];
+    const planOrdersToRelease = [];
+
+    // Reconcile every stale PENDING/PROCESSING order with FamGateway before changing its status.
+    // Keeps history intact and never expires an order while gateway reports PAID or PROCESSING.
+    for (const doc of staleOrderDocs.slice(0, CRON_ORDER_RECONCILE_LIMIT)) {
+      const order = doc.data();
+      const rec = await reconcileOrderWithGateway({
+        orderId: doc.id,
+        orderRef: doc.ref,
+        order,
+        apiKey,
+        now,
+        orderExpiryMs,
+        source: "cron-reconcile"
+      });
+      if (rec.status === "fulfilled" || rec.status === "already_processed" || rec.status === "PAID") {
+        fulfilledDelayedOrders += 1;
+      } else if (rec.status === "PROCESSING") {
+        processingOrders += 1;
+      } else if (rec.status === "FAILED") {
+        failedOrders += 1;
+        if (order.tier === TRIAL_TIER && order.uid) {
+          trialOrdersToRelease.push({ uid: order.uid, orderId: doc.id });
+        } else if (order.uid && order.planId) {
+          planOrdersToRelease.push({ uid: order.uid, planId: order.planId, orderId: doc.id });
+        }
+      } else if (rec.status === "EXPIRED") {
+        expiredOrders += 1;
         if (order.tier === TRIAL_TIER && order.uid) {
           trialOrdersToRelease.push({ uid: order.uid, orderId: doc.id });
         } else if (order.uid && order.planId) {
           planOrdersToRelease.push({ uid: order.uid, planId: order.planId, orderId: doc.id });
         }
       }
-      await batch.commit();
+    }
+
+    if (trialOrdersToRelease.length > 0 || planOrdersToRelease.length > 0) {
       await batchReleaseOwnedLocks(trialOrdersToRelease, planOrdersToRelease);
     }
 
     return {
       expiredSubscriptions: expiredSubs.size,
       expiredUserSubscriptions: expiredUserSubs.size,
-      expiredOrders: staleOrders.size
+      expiredOrders,
+      fulfilledDelayedOrders,
+      processingOrders,
+      failedOrders
     };
   }
 

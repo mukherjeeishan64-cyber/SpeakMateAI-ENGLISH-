@@ -418,6 +418,19 @@ export function canChangePlanAvailability(allPlans, targetPlanId, nextActive, is
   return { allowed: true, reason: null };
 }
 
+export const PAYMENT_STATUS_MESSAGES = Object.freeze({
+  PENDING: "Payment is awaiting confirmation.",
+  PROCESSING: "Payment confirmation is still pending.",
+  EXPIRED: "Payment session expired. You can try again.",
+  FAILED: "Payment was unsuccessful. Try again.",
+  PAID: "Payment successfully verified."
+});
+
+export function getPaymentStatusMessage(status) {
+  const key = String(status || "").trim().toUpperCase();
+  return PAYMENT_STATUS_MESSAGES[key] || PAYMENT_STATUS_MESSAGES.PENDING;
+}
+
 export function normalizeFamGatewayStatus(payload) {
   if (!payload || typeof payload !== "object") return "PENDING";
   const raw = String(
@@ -427,13 +440,45 @@ export function normalizeFamGatewayStatus(payload) {
     ""
   ).trim().toLowerCase();
 
-  if (raw === "success" || raw === "completed" || raw === "paid" || raw === "payment.success") {
+  if (
+    raw === "success" ||
+    raw === "completed" ||
+    raw === "paid" ||
+    raw === "captured" ||
+    raw === "payment.success"
+  ) {
     return "PAID";
   }
-  if (raw === "expired" || raw === "timeout") {
+  if (
+    raw === "processing" ||
+    raw === "in_progress" ||
+    raw === "inprogress" ||
+    raw === "verifying" ||
+    raw === "authorized" ||
+    raw === "initiated" ||
+    raw === "awaiting_settlement" ||
+    raw === "payment.processing"
+  ) {
+    return "PROCESSING";
+  }
+  if (
+    raw === "expired" ||
+    raw === "timeout" ||
+    raw === "timed_out" ||
+    raw === "payment.expired"
+  ) {
     return "EXPIRED";
   }
-  if (raw === "failed" || raw === "failure" || raw === "cancelled" || raw === "canceled") {
+  if (
+    raw === "failed" ||
+    raw === "failure" ||
+    raw === "cancelled" ||
+    raw === "canceled" ||
+    raw === "declined" ||
+    raw === "rejected" ||
+    raw === "error" ||
+    raw === "payment.failed"
+  ) {
     return "FAILED";
   }
   return "PENDING";

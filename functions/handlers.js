@@ -105,6 +105,14 @@ function getTrialCutoffMs() {
   return Number.isFinite(ms) ? ms : Number.NaN;
 }
 
+const DEFAULT_ORDER_EXPIRY_MINUTES = 15;
+
+export function getOrderExpiryMs() {
+  const raw = Number(process.env.ORDER_EXPIRY_MINUTES || DEFAULT_ORDER_EXPIRY_MINUTES);
+  const minutes = Number.isFinite(raw) ? Math.min(1440, Math.max(1, Math.floor(raw))) : DEFAULT_ORDER_EXPIRY_MINUTES;
+  return minutes * 60 * 1000;
+}
+
 const service = createPaymentService({
   db,
   auth,
@@ -116,7 +124,8 @@ const service = createPaymentService({
   getWebhookUrl,
   getAllowedOrigins,
   primaryAdminEmail: PRIMARY_ADMIN_EMAIL,
-  getTrialCutoffMs
+  getTrialCutoffMs,
+  getOrderExpiryMs
 });
 
 export function getGeminiApiKey() {

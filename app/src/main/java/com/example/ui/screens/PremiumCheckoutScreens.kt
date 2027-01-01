@@ -223,6 +223,16 @@ fun FamGatewayPaymentFlowCard(
                         )
                     }
 
+                    if (flowState.statusMessage.isNotBlank()) {
+                        Text(
+                            flowState.statusMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Gold500,
+                            fontWeight = FontWeight.SemiBold,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+
                     Text(
                         stringResource(R.string.payment_auto_checking),
                         style = MaterialTheme.typography.bodySmall,
@@ -369,14 +379,17 @@ fun FamGatewayPaymentFlowCard(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    val resolvedTitle = flowState.title.ifBlank {
+                        stringResource(R.string.payment_not_completed_title)
+                    }
                     Icon(
                         Icons.Default.WarningAmber,
-                        contentDescription = stringResource(R.string.payment_not_completed_title),
+                        contentDescription = resolvedTitle,
                         tint = Coral500,
                         modifier = Modifier.size(44.dp)
                     )
                     Text(
-                        stringResource(R.string.payment_not_completed_title),
+                        resolvedTitle,
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold
                     )
@@ -778,8 +791,15 @@ fun PaymentHistorySection(
                     }
                 }
 
-                // Show non-paid orders (pending / expired / failed) so users can re-verify
-                orders.filter { it.status != "PAID" }.take(8).forEach { order ->
+                // Show non-paid orders (pending / processing / expired / failed) with clear status messages
+                orders.filter { !it.status.equals("PAID", ignoreCase = true) }.take(8).forEach { order ->
+                    val normalizedOrderStatus = order.status.uppercase()
+                    val statusColor = when (normalizedOrderStatus) {
+                        "PENDING" -> Gold500
+                        "PROCESSING" -> Teal500
+                        "EXPIRED" -> MaterialTheme.colorScheme.onSurfaceVariant
+                        else -> Coral500
+                    }
                     Row(
                         Modifier
                             .fillMaxWidth()
@@ -797,12 +817,12 @@ fun PaymentHistorySection(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(
-                                "${order.status} • Order ${order.orderId}",
+                                "${normalizedOrderStatus} • Order ${order.orderId} • ${com.example.data.remote.FamGatewayApiClient.PaymentStatusUiMessages.forStatus(normalizedOrderStatus)}",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (order.status == "PENDING") Gold500 else Coral500
+                                color = statusColor
                             )
                         }
-                        if (order.status == "PENDING") {
+                        if (normalizedOrderStatus == "PENDING" || normalizedOrderStatus == "PROCESSING") {
                             TextButton(onClick = { onVerifyPendingOrder(order.orderId) }) {
                                 Text(stringResource(R.string.payment_verify_action))
                             }

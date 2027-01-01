@@ -113,6 +113,7 @@ function createFakeFirestore() {
     return queryObj;
   }
 
+  let txQueue = Promise.resolve();
   const db = {
     _store: store,
     collection: makeColRef,
@@ -128,13 +129,17 @@ function createFakeFirestore() {
       };
     },
     async runTransaction(fn) {
-      const tx = {
-        get: (target) => target.get(),
-        set: (ref, data, opts) => ref.set(data, opts),
-        update: (ref, data) => ref.update(data),
-        delete: (ref) => ref.delete()
-      };
-      return await fn(tx);
+      const run = txQueue.then(async () => {
+        const tx = {
+          get: (target) => target.get(),
+          set: (ref, data, opts) => ref.set(data, opts),
+          update: (ref, data) => ref.update(data),
+          delete: (ref) => ref.delete()
+        };
+        return await fn(tx);
+      });
+      txQueue = run.catch(() => {});
+      return run;
     }
   };
   return db;
@@ -209,6 +214,7 @@ function setupHarness(initialNowMs = 1_700_000_000_000, fetchImpl = null, opts =
     getAllowedOrigins: () => new Set(["https://gen-lang-client-0077075850.web.app"]),
     primaryAdminEmail: ADMIN_EMAIL,
     getTrialCutoffMs: () => opts.trialCutoffMs ?? null,
+    getOrderExpiryMs: () => opts.orderExpiryMs ?? (15 * 60 * 1000),
     nowMs: () => currentNow,
     logWarn: () => {},
     logError: () => {}
@@ -1155,3 +1161,117 @@ test("pending_plan_locks cleans up on PAID, stale lock drops duplicate order, in
   );
   assert.equal(badCutoffRes.statusCode, 503);
 });
+
+test("Pending order expiration, PROCESSING protection, pre-lock healing, EXPIRED fulfillment block, and concurrent create guard", async () => {
+  const startNow = 1_700_000_000_000;
+  let seq = 0;
+  const verifyMap = new Map();
+  const fetchMock = async (url, opts) => {
+    const s = String(url);
+    if (s.includes("create-order")) {
+      const payload = JSON.parse(opts.body);
+      seq += 1;
+      const oid = `fg_fn_${seq}`;
+      verifyMap.set(oid, { status: "pending" });
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({
+          status: "success",
+          data: {
+            order_id: oid,
+            payable_amount: String(payload.amount),
+            qr_url: `https://famgateway.in/qr/${oid}`,
+            upi_intent: `upi://pay?pa=merchant@upi&am=${payload.amount}`
+          }
+        })
+      };
+    }
+    const oid = new URL(s).searchParams.get("order_id");
+    return {
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify(verifyMap.get(oid) || { status: "pending" })
+    };
+  };
+
+  const { db, service, setNow } = setupHarness(startNow, fetchMock, { orderExpiryMs: 10 * 60 * 1000 });
+  await seedAlice(db);
+
+  // 1. Weekly order stays PENDING and does NOT block Monthly order
+  const w1 = makeRes();
+  await service.handleCreateFamOrder(
+    { method: "POST", headers: { authorization: "Bearer alice_token" }, body: { planId: "weekly" } },
+    w1
+  );
+  assert.equal(w1.statusCode, 200);
+  const w1Id = w1.body.order.orderId;
+  assert.equal(w1.body.order.expiresAtMs, startNow + 10 * 60 * 1000);
+
+  const m1 = makeRes();
+  await service.handleCreateFamOrder(
+    { method: "POST", headers: { authorization: "Bearer alice_token" }, body: { planId: "monthly" } },
+    m1
+  );
+  assert.equal(m1.statusCode, 200);
+  const m1Id = m1.body.order.orderId;
+
+  // 2. Concurrent requests for weekly get 409 with status + existing order payload
+  const [c1, c2] = [makeRes(), makeRes()];
+  await Promise.all([
+    service.handleCreateFamOrder(
+      { method: "POST", headers: { authorization: "Bearer alice_token" }, body: { planId: "weekly" } },
+      c1
+    ),
+    service.handleCreateFamOrder(
+      { method: "POST", headers: { authorization: "Bearer alice_token" }, body: { planId: "weekly" } },
+      c2
+    )
+  ]);
+  assert.equal(c1.statusCode, 409);
+  assert.equal(c2.statusCode, 409);
+  assert.equal(c1.body.status, "PENDING");
+  assert.equal(c1.body.orderId, w1Id);
+
+  // 3. Past configurable 10m expiry: Cron protects PROCESSING m1 and expires unpaid w1
+  verifyMap.set(m1Id, { status: "processing" });
+  setNow(startNow + 11 * 60 * 1000);
+  const cronStats = await service.runExpireSubscriptions();
+  assert.equal(cronStats.expiredOrders, 1);
+  assert.equal(cronStats.processingOrders, 1);
+  assert.equal((await db.collection("payment_orders").doc(w1Id).get()).data().status, "EXPIRED");
+  assert.equal((await db.collection("payment_orders").doc(m1Id).get()).data().status, "PROCESSING");
+
+  // 4. EXPIRED order cannot be fulfilled via webhook
+  const expHook = { event: "payment.success", order_id: w1Id, amount: "49.00", utr: "UTR_EXP_FN" };
+  const signedExp = signWebhook(expHook);
+  const expRes = makeRes();
+  await service.handleFamgatewayWebhook(
+    { method: "POST", headers: { "x-famgateway-signature": signedExp.sig }, rawBody: signedExp.rawBody, body: expHook },
+    expRes
+  );
+  assert.equal(expRes.statusCode, 409);
+  assert.equal(expRes.body.status, "order_expired");
+
+  // 5. Retrying Weekly succeeds after expiration
+  const w2 = makeRes();
+  await service.handleCreateFamOrder(
+    { method: "POST", headers: { authorization: "Bearer alice_token" }, body: { planId: "weekly" } },
+    w2
+  );
+  assert.equal(w2.statusCode, 200);
+  assert.notEqual(w2.body.order.orderId, w1Id);
+
+  // 6. Delayed payment on PROCESSING m1 succeeds and activates Premium
+  verifyMap.set(m1Id, { status: "success", data: { amount: "99.00", utr: "UTR_DELAYED_FN" } });
+  const vProc = makeRes();
+  await service.handleVerifyFamOrder(
+    { method: "POST", headers: { authorization: "Bearer alice_token" }, body: { orderId: m1Id } },
+    vProc
+  );
+  assert.equal(vProc.statusCode, 200);
+  assert.equal(vProc.body.status, "PAID");
+  assert.equal(vProc.body.message, "Payment successfully verified.");
+  assert.equal((await db.collection("users").doc("alice").get()).data().premiumActive, true);
+});
+

@@ -330,4 +330,116 @@ class FamGatewayApiClientTest {
             assertTrue("Expected ok=true for $endpoint", parsed.optBoolean("ok"))
         }
     }
+
+    @Test
+    fun paymentStatusUiMessagesMatchRequiredStrings() {
+        assertEquals(
+            "Payment is awaiting confirmation.",
+            FamGatewayApiClient.PaymentStatusUiMessages.forStatus("PENDING")
+        )
+        assertEquals(
+            "Payment confirmation is still pending.",
+            FamGatewayApiClient.PaymentStatusUiMessages.forStatus("PROCESSING")
+        )
+        assertEquals(
+            "Payment session expired. You can try again.",
+            FamGatewayApiClient.PaymentStatusUiMessages.forStatus("EXPIRED")
+        )
+        assertEquals(
+            "Payment was unsuccessful. Try again.",
+            FamGatewayApiClient.PaymentStatusUiMessages.forStatus("FAILED")
+        )
+        assertEquals(
+            "Payment successfully verified.",
+            FamGatewayApiClient.PaymentStatusUiMessages.forStatus("PAID")
+        )
+        assertTrue(FamGatewayApiClient.PaymentStatusUiMessages.isProcessingStatus("processing"))
+        assertTrue(FamGatewayApiClient.PaymentStatusUiMessages.isProcessingStatus("verifying"))
+        assertEquals(false, FamGatewayApiClient.PaymentStatusUiMessages.isProcessingStatus("pending"))
+    }
+
+    @Test
+    fun parseValidatedResponseThrowsPendingOrderConflictExceptionWithRecoveryPayload() {
+        // 409 PENDING with existing order payload allows seamless checkout resume
+        val pendingConflict = try {
+            FamGatewayApiClient.parseValidatedResponse(
+                httpCode = 409,
+                isSuccessful = false,
+                raw = """
+                {
+                  "ok": false,
+                  "status": "PENDING",
+                  "orderId": "fg_pend_99",
+                  "error": "You already have a pending payment order (fg_pend_99) for Monthly Premium.",
+                  "order": {
+                    "orderId": "fg_pend_99",
+                    "planId": "monthly",
+                    "planName": "Monthly Premium",
+                    "tier": "PREMIUM_MONTHLY",
+                    "amountInr": 99,
+                    "payableAmountInr": 99.04,
+                    "durationDays": 30,
+                    "qrUrl": "https://famgateway.in/qr/fg_pend_99",
+                    "upiIntent": "upi://pay?pa=merchant@upi&am=99.04",
+                    "expiresAtMs": 1700000900000
+                  }
+                }
+                """.trimIndent()
+            )
+            null
+        } catch (e: FamGatewayApiClient.PendingOrderConflictException) {
+            e
+        }
+        assertTrue(pendingConflict != null)
+        assertEquals("PENDING", pendingConflict!!.status)
+        assertEquals("fg_pend_99", pendingConflict.orderId)
+        assertEquals(99.04, pendingConflict.existingOrder!!.displayPayableInr, 0.0001)
+        assertEquals(1700000900000L, pendingConflict.existingOrder.expiresAtMs)
+
+        // 409 PROCESSING preserves processing status and orderId
+        val procConflict = try {
+            FamGatewayApiClient.parseValidatedResponse(
+                httpCode = 409,
+                isSuccessful = false,
+                raw = """{"ok":false,"status":"PROCESSING","orderId":"fg_proc_7","error":"Payment confirmation is still pending."}"""
+            )
+            null
+        } catch (e: FamGatewayApiClient.PendingOrderConflictException) {
+            e
+        }
+        assertTrue(procConflict != null)
+        assertEquals("PROCESSING", procConflict!!.status)
+        assertEquals("fg_proc_7", procConflict.orderId)
+        assertEquals("Payment confirmation is still pending.", procConflict.message)
+
+        // 409 PAID includes entitlement fields for immediate refresh & unlock
+        val paidConflict = try {
+            FamGatewayApiClient.parseValidatedResponse(
+                httpCode = 409,
+                isSuccessful = false,
+                raw = """{"ok":false,"status":"PAID","orderId":"fg_paid_7","tier":"PREMIUM_MONTHLY","utr":"UTR777","expiresAtMs":1702592000000,"error":"Payment successfully verified."}"""
+            )
+            null
+        } catch (e: FamGatewayApiClient.PendingOrderConflictException) {
+            e
+        }
+        assertTrue(paidConflict != null)
+        assertEquals("PAID", paidConflict!!.status)
+        assertEquals("PREMIUM_MONTHLY", paidConflict.tier)
+        assertEquals("UTR777", paidConflict.utr)
+        assertEquals(1702592000000L, paidConflict.expiresAtMs)
+    }
+
+    @Test
+    fun parseCreatedOrderResponseDefaultsToFifteenMinuteExpiryWindow() {
+        val before = System.currentTimeMillis()
+        val order = FamGatewayApiClient.parseCreatedOrderResponse(
+            org.json.JSONObject("""{"orderId":"fg_exp_def","planName":"Weekly Premium","amountInr":49}"""),
+            defaultPlanId = "weekly"
+        )
+        val after = System.currentTimeMillis()
+        assertEquals("weekly", order.planId)
+        assertTrue(order.expiresAtMs >= before + 899_000L)
+        assertTrue(order.expiresAtMs <= after + 901_000L)
+    }
 }

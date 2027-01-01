@@ -120,6 +120,7 @@ function makeInMemoryFirestore(initial = {}, nowMsFn = () => Date.now()) {
     };
   }
 
+  let txQueue = Promise.resolve();
   return {
     store,
     collection: makeColRef,
@@ -151,30 +152,35 @@ function makeInMemoryFirestore(initial = {}, nowMsFn = () => Date.now()) {
       };
     },
     async runTransaction(fn) {
-      const snapshotBackup = new Map();
-      for (const [k, v] of store.entries()) snapshotBackup.set(k, { data: structuredCloneData(v.data), updateTime: v.updateTime });
-      const pendingWrites = [];
-      const tx = {
-        get: (target) => target.get(),
-        set: (ref, data, options = {}) => { pendingWrites.push(() => ref.set(data, options)); return tx; },
-        update: (ref, patch) => { pendingWrites.push(() => ref.update(patch)); return tx; },
-        delete: (ref) => { pendingWrites.push(() => ref.delete()); return tx; }
-      };
-      try {
-        const res = await fn(tx);
-        for (const w of pendingWrites) await w();
-        return res;
-      } catch (err) {
-        store.clear();
-        for (const [k, v] of snapshotBackup.entries()) store.set(k, v);
-        throw err;
-      }
+      const run = txQueue.then(async () => {
+        const snapshotBackup = new Map();
+        for (const [k, v] of store.entries()) snapshotBackup.set(k, { data: structuredCloneData(v.data), updateTime: v.updateTime });
+        const pendingWrites = [];
+        const tx = {
+          get: (target) => target.get(),
+          set: (ref, data, options = {}) => { pendingWrites.push(() => ref.set(data, options)); return tx; },
+          update: (ref, patch) => { pendingWrites.push(() => ref.update(patch)); return tx; },
+          delete: (ref) => { pendingWrites.push(() => ref.delete()); return tx; }
+        };
+        try {
+          const res = await fn(tx);
+          for (const w of pendingWrites) await w();
+          return res;
+        } catch (err) {
+          store.clear();
+          for (const [k, v] of snapshotBackup.entries()) store.set(k, v);
+          throw err;
+        }
+      });
+      txQueue = run.catch(() => {});
+      return run;
     }
   };
 }
 
-function makeSuite({ nowMs = Date.UTC(2026, 11, 24, 12, 0, 0), initial = {}, paymentsEnabled = "true", geminiKey = "test-gemini-key", famKey = "test-fam-key", geminiFetch = null, famFetch = null } = {}) {
-  const db = makeInMemoryFirestore(initial, () => nowMs);
+function makeSuite({ nowMs = Date.UTC(2026, 11, 24, 12, 0, 0), initial = {}, paymentsEnabled = "true", geminiKey = "test-gemini-key", famKey = "test-fam-key", orderExpiryMinutes = "15", geminiFetch = null, famFetch = null } = {}) {
+  let currentNowMs = nowMs;
+  const db = makeInMemoryFirestore(initial, () => currentNowMs);
   const auth = {
     async verifyIdToken(token) {
       if (token === "token-user-1") {
@@ -229,6 +235,12 @@ function makeSuite({ nowMs = Date.UTC(2026, 11, 24, 12, 0, 0), initial = {}, pay
     }
     if (String(url).includes("famgateway.in")) {
       if (famFetch) return famFetch(url, init);
+      if (String(url).includes("verify-order.php")) {
+        return new Response(
+          JSON.stringify({ status: "pending" }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
       return new Response(
         JSON.stringify({
           status: "success",
@@ -253,6 +265,7 @@ function makeSuite({ nowMs = Date.UTC(2026, 11, 24, 12, 0, 0), initial = {}, pay
     PAYMENTS_ENABLED: paymentsEnabled,
     GEMINI_API_KEY: geminiKey,
     FAMGATEWAY_API_KEY: famKey,
+    ORDER_EXPIRY_MINUTES: String(orderExpiryMinutes),
     ALLOWED_ORIGINS: "https://speakmate.example.com"
   };
 
@@ -262,14 +275,18 @@ function makeSuite({ nowMs = Date.UTC(2026, 11, 24, 12, 0, 0), initial = {}, pay
     auth,
     serverTimestamp,
     fromMillis: (ms) => FirestoreTimestamp.fromMillis(ms),
-    nowTimestamp: () => FirestoreTimestamp.now(nowMs),
+    nowTimestamp: () => FirestoreTimestamp.now(currentNowMs),
     isTimestamp: isFirestoreTimestamp,
     fetchFn,
     getApiKey: () => (env.PAYMENTS_ENABLED === "true" ? env.FAMGATEWAY_API_KEY : null),
     getWebhookUrl: () => "https://worker.example.com/api/payments/famgateway/webhook",
     getAllowedOrigins,
     getTrialCutoffMs: () => Date.UTC(2026, 11, 22, 6, 0, 0),
-    nowMs: () => nowMs
+    getOrderExpiryMs: () => {
+      const mins = Number(env.ORDER_EXPIRY_MINUTES);
+      return Number.isFinite(mins) && mins >= 1 ? Math.min(1440, Math.floor(mins)) * 60_000 : 15 * 60_000;
+    },
+    nowMs: () => currentNowMs
   });
   const aiService = createAiProxyService({
     db,
@@ -302,7 +319,16 @@ function makeSuite({ nowMs = Date.UTC(2026, 11, 24, 12, 0, 0), initial = {}, pay
     logger: { log() {}, warn() {}, error() {} }
   });
 
-  return { app, env, db, nowMs };
+  return {
+    app,
+    env,
+    db,
+    nowMs: currentNowMs,
+    getNow: () => currentNowMs,
+    setNow: (ms) => {
+      currentNowMs = ms;
+    }
+  };
 }
 
 test("GET /health hides secrets and defaults PAYMENTS_ENABLED=false fail-closed", async () => {
@@ -1449,4 +1475,363 @@ test("app-update.json serves published v2.0 config and fails closed on missing o
   const resPost = await app.fetch(new Request("https://speakmate.test/app-update.json", { method: "POST" }), env);
   assert.equal(resPost.status, 405);
 });
+
+test("Pending order lifecycle: Weekly pending does not block Monthly, auto-expires after 15m, allows retry, protects PROCESSING/PAID, and blocks EXPIRED fulfillment", async () => {
+  const startNow = Date.UTC(2026, 11, 24, 12, 0, 0);
+  let orderCounter = 0;
+  const gatewayVerifyMap = new Map();
+
+  const { app, env, db, setNow } = makeSuite({
+    nowMs: startNow,
+    orderExpiryMinutes: "15",
+    initial: {
+      "users/user1": { username: "Ishan", premiumActive: false, subscriptionTier: "NONE" },
+      "plans/trial_1day": {
+        planId: "trial_1day", name: "One-Day Trial", tier: "TRIAL_1DAY",
+        priceInr: 1, durationDays: 1, fairUseDailyAiLimit: 100, published: true, active: true
+      },
+      "plans/weekly": {
+        planId: "weekly", name: "Weekly Premium", tier: "PREMIUM_WEEKLY",
+        priceInr: 49, durationDays: 7, fairUseDailyAiLimit: 200, published: true, active: true
+      },
+      "plans/monthly": {
+        planId: "monthly", name: "Monthly Premium", tier: "PREMIUM_MONTHLY",
+        priceInr: 99, durationDays: 30, fairUseDailyAiLimit: 250, published: true, active: true
+      }
+    },
+    famFetch: async (url, init) => {
+      const s = String(url);
+      if (s.includes("create-order")) {
+        const body = JSON.parse(init.body);
+        orderCounter += 1;
+        const oid = `fg_life_${orderCounter}`;
+        gatewayVerifyMap.set(oid, { status: "pending" });
+        return new Response(JSON.stringify({
+          status: "success",
+          data: {
+            order_id: oid,
+            payable_amount: Number(body.amount),
+            qr_url: `https://famgateway.in/qr/${oid}`,
+            checkout_url: `https://famgateway.in/pay/${oid}`,
+            upi_id: "merchant@upi",
+            upi_intent: `upi://pay?pa=merchant@upi&am=${body.amount}`
+          }
+        }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      if (s.includes("verify-order.php")) {
+        const parsed = new URL(s);
+        const oid = parsed.searchParams.get("order_id");
+        const payload = gatewayVerifyMap.get(oid) || { status: "pending" };
+        return new Response(JSON.stringify(payload), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      return new Response("not found", { status: 404 });
+    }
+  });
+
+  // Scenario 1: ₹1 One-Day Trial purchase succeeds
+  const trialCreate = await app.fetch(
+    new Request("https://worker.test/api/payments/famgateway/create-order", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer token-user-1" },
+      body: JSON.stringify({ planId: "trial_1day" })
+    }),
+    env
+  );
+  assert.equal(trialCreate.status, 200);
+  const trialOrderId = (await trialCreate.json()).order.orderId;
+  gatewayVerifyMap.set(trialOrderId, { status: "success", data: { amount: "1.00", utr: "UTR_TRIAL_L1" } });
+  const trialVerify = await app.fetch(
+    new Request("https://worker.test/api/payments/famgateway/status", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer token-user-1" },
+      body: JSON.stringify({ orderId: trialOrderId })
+    }),
+    env
+  );
+  assert.equal(trialVerify.status, 200);
+  const trialVerifyBody = await trialVerify.json();
+  assert.equal(trialVerifyBody.status, "PAID");
+  assert.equal(trialVerifyBody.message, "Payment successfully verified.");
+
+  // Scenario 2: User selects Weekly ₹49 but abandons payment -> stays PENDING, does not upgrade to Weekly, does NOT block Monthly ₹99
+  const weekly1 = await app.fetch(
+    new Request("https://worker.test/createFamOrder", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer token-user-1" },
+      body: JSON.stringify({ planId: "weekly" })
+    }),
+    env
+  );
+  assert.equal(weekly1.status, 200);
+  const weekly1Json = await weekly1.json();
+  const weekly1Id = weekly1Json.order.orderId;
+  assert.equal(weekly1Json.order.expiresAtMs, startNow + 15 * 60_000);
+  assert.equal(db.store.get(`payment_orders/${weekly1Id}`).data.status, "PENDING");
+  assert.equal(db.store.get("users/user1").data.subscriptionTier, "TRIAL_1DAY");
+
+  const weeklyVerifyPending = await app.fetch(
+    new Request("https://worker.test/verifyFamOrder", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer token-user-1" },
+      body: JSON.stringify({ orderId: weekly1Id })
+    }),
+    env
+  );
+  assert.equal((await weeklyVerifyPending.json()).message, "Payment is awaiting confirmation.");
+
+  // Unrelated Monthly ₹99 is NOT blocked by PENDING Weekly ₹49
+  const monthlyDuringWeeklyPending = await app.fetch(
+    new Request("https://worker.test/createFamOrder", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer token-user-1" },
+      body: JSON.stringify({ planId: "monthly" })
+    }),
+    env
+  );
+  assert.equal(monthlyDuringWeeklyPending.status, 200);
+  const monthly1Id = (await monthlyDuringWeeklyPending.json()).order.orderId;
+
+  // Scenario 9: Concurrent order creation for Monthly returns 200 for one and 409 for duplicate
+  const [concA, concB] = await Promise.all([
+    app.fetch(
+      new Request("https://worker.test/createFamOrder", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer token-user-1" },
+        body: JSON.stringify({ planId: "monthly" })
+      }),
+      env
+    ),
+    app.fetch(
+      new Request("https://worker.test/createFamOrder", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer token-user-1" },
+        body: JSON.stringify({ planId: "monthly" })
+      }),
+      env
+    )
+  ]);
+  assert.equal(concA.status, 409);
+  assert.equal(concB.status, 409);
+  const concBody = await concA.json();
+  assert.equal(concBody.status, "PENDING");
+  assert.equal(concBody.orderId, monthly1Id);
+  assert.equal(concBody.order.orderId, monthly1Id);
+
+  // Scenario 3: Move clock past 15m; Cron protects PROCESSING monthly order & expires unpaid PENDING weekly order
+  gatewayVerifyMap.set(monthly1Id, { status: "processing" });
+  setNow(startNow + 16 * 60_000);
+  let waitP = null;
+  const cron1 = await app.scheduled({ cron: "*/15 * * * *" }, env, { waitUntil: (p) => { waitP = p; } });
+  if (waitP) await waitP;
+  assert.equal(cron1.expiredOrders, 1);
+  assert.equal(cron1.processingOrders, 1);
+  assert.equal(db.store.get(`payment_orders/${weekly1Id}`).data.status, "EXPIRED");
+  assert.equal(db.store.get(`payment_orders/${monthly1Id}`).data.status, "PROCESSING");
+
+  // Scenario 10: Expired order cannot activate Premium (blocked on webhook and verify)
+  const expPayload = JSON.stringify({
+    event: "payment.success",
+    order_id: weekly1Id,
+    amount: "49.00",
+    payable_amount: "49.00",
+    utr: "UTR_EXPIRED_ATTEMPT"
+  });
+  const expSig = await computeHmacSha256Hex(utf8ToBytes(expPayload), env.FAMGATEWAY_API_KEY);
+  const expHookRes = await app.fetch(
+    new Request("https://worker.test/api/payments/famgateway/webhook", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-famgateway-signature": expSig },
+      body: expPayload
+    }),
+    env
+  );
+  assert.equal(expHookRes.status, 409);
+  assert.equal((await expHookRes.json()).status, "order_expired");
+  const verifyExpRes = await app.fetch(
+    new Request("https://worker.test/verifyFamOrder", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer token-user-1" },
+      body: JSON.stringify({ orderId: weekly1Id })
+    }),
+    env
+  );
+  assert.equal((await verifyExpRes.json()).message, "Payment session expired. You can try again.");
+  const secEvents = [];
+  for (const [k, v] of db.store.entries()) {
+    if (k.startsWith("payment_security_events/")) secEvents.push(v.data.type);
+  }
+  assert.equal(secEvents.includes("EXPIRED_ORDER_FULFILLMENT_BLOCKED"), true);
+
+  // Scenario 5: Delayed payment confirmation on PROCESSING monthly order
+  const verifyProc = await app.fetch(
+    new Request("https://worker.test/verifyFamOrder", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer token-user-1" },
+      body: JSON.stringify({ orderId: monthly1Id })
+    }),
+    env
+  );
+  assert.equal((await verifyProc.json()).message, "Payment confirmation is still pending.");
+
+  gatewayVerifyMap.set(monthly1Id, { status: "success", data: { amount: "99.00", utr: "UTR_DELAYED_MONTHLY" } });
+  const verifyDelayedPaid = await app.fetch(
+    new Request("https://worker.test/verifyFamOrder", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer token-user-1" },
+      body: JSON.stringify({ orderId: monthly1Id })
+    }),
+    env
+  );
+  assert.equal(verifyDelayedPaid.status, 200);
+  const delayedBody = await verifyDelayedPaid.json();
+  assert.equal(delayedBody.status, "PAID");
+  assert.equal(delayedBody.tier, "PREMIUM_MONTHLY");
+  assert.equal(delayedBody.message, "Payment successfully verified.");
+
+  // Scenario 4 + 7: User retries Weekly ₹49 after expiration, fails via webhook/verify, then retries immediately without waiting for Cron
+  const weekly2 = await app.fetch(
+    new Request("https://worker.test/createFamOrder", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer token-user-1" },
+      body: JSON.stringify({ planId: "weekly" })
+    }),
+    env
+  );
+  assert.equal(weekly2.status, 200);
+  const weekly2Id = (await weekly2.json()).order.orderId;
+
+  // Fail via payment.failed webhook
+  const failPayload = JSON.stringify({ event: "payment.failed", order_id: weekly2Id, reason: "UPI_DECLINED" });
+  const failSig = await computeHmacSha256Hex(utf8ToBytes(failPayload), env.FAMGATEWAY_API_KEY);
+  const failHook = await app.fetch(
+    new Request("https://worker.test/api/payments/famgateway/webhook", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-famgateway-signature": failSig },
+      body: failPayload
+    }),
+    env
+  );
+  assert.equal(failHook.status, 200);
+  const verifyFailedMsg = await app.fetch(
+    new Request("https://worker.test/verifyFamOrder", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer token-user-1" },
+      body: JSON.stringify({ orderId: weekly2Id })
+    }),
+    env
+  );
+  assert.equal((await verifyFailedMsg.json()).message, "Payment was unsuccessful. Try again.");
+
+  // Retry Weekly immediately after FAILED
+  const weekly3 = await app.fetch(
+    new Request("https://worker.test/createFamOrder", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer token-user-1" },
+      body: JSON.stringify({ planId: "weekly" })
+    }),
+    env
+  );
+  assert.equal(weekly3.status, 200);
+  const weekly3Id = (await weekly3.json()).order.orderId;
+
+  // On-demand pre-lock reconciliation recovers expired order even BEFORE Cron runs!
+  setNow(startNow + 32 * 60_000);
+  const weekly4PreLockHeal = await app.fetch(
+    new Request("https://worker.test/createFamOrder", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer token-user-1" },
+      body: JSON.stringify({ planId: "weekly" })
+    }),
+    env
+  );
+  assert.equal(weekly4PreLockHeal.status, 200);
+  assert.equal(db.store.get(`payment_orders/${weekly3Id}`).data.status, "EXPIRED");
+
+  // Scenario 8: App restart / checkMySubscription reflects active PREMIUM_MONTHLY and full payment history
+  const restartRes = await app.fetch(
+    new Request("https://worker.test/checkMySubscription", {
+      method: "GET",
+      headers: { Authorization: "Bearer token-user-1" }
+    }),
+    env
+  );
+  assert.equal(restartRes.status, 200);
+  const restartBody = await restartRes.json();
+  assert.equal(restartBody.premiumActive, true);
+  assert.equal(restartBody.subscriptionTier, "PREMIUM_MONTHLY");
+  assert.equal(restartBody.planId, "monthly");
+  assert.ok(restartBody.expiresAtMs > startNow + 32 * 60_000);
+  assert.equal(db.store.get(`payment_orders/${trialOrderId}`).data.status, "PAID");
+  assert.equal(db.store.get(`payment_orders/${monthly1Id}`).data.status, "PAID");
+  assert.equal(db.store.get(`payment_orders/${weekly1Id}`).data.status, "EXPIRED");
+  assert.equal(db.store.get(`payment_orders/${weekly2Id}`).data.status, "FAILED");
+});
+
+test("Concurrent Promise.all createFamOrder allows exactly one active order per (uid, planId)", async () => {
+  const startNow = Date.UTC(2026, 11, 24, 14, 0, 0);
+  let seq = 0;
+  const { app, env, db } = makeSuite({
+    nowMs: startNow,
+    initial: {
+      "users/user1": { username: "Ishan", premiumActive: false, subscriptionTier: "NONE" },
+      "plans/weekly": {
+        planId: "weekly", name: "Weekly Premium", tier: "PREMIUM_WEEKLY",
+        priceInr: 49, durationDays: 7, fairUseDailyAiLimit: 200, published: true, active: true
+      }
+    },
+    famFetch: async (url) => {
+      if (String(url).includes("create-order")) {
+        seq += 1;
+        return new Response(JSON.stringify({
+          status: "success",
+          data: {
+            order_id: `fg_conc_${seq}`,
+            payable_amount: 49.02,
+            qr_url: "https://famgateway.in/qr/conc",
+            checkout_url: "https://famgateway.in/pay/conc",
+            upi_id: "merchant@upi",
+            upi_intent: "upi://pay?pa=merchant@upi&am=49.02"
+          }
+        }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      return new Response(JSON.stringify({ status: "pending" }), { status: 200 });
+    }
+  });
+
+  const [r1, r2, r3] = await Promise.all([
+    app.fetch(
+      new Request("https://worker.test/createFamOrder", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer token-user-1" },
+        body: JSON.stringify({ planId: "weekly" })
+      }),
+      env
+    ),
+    app.fetch(
+      new Request("https://worker.test/createFamOrder", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer token-user-1" },
+        body: JSON.stringify({ planId: "weekly" })
+      }),
+      env
+    ),
+    app.fetch(
+      new Request("https://worker.test/createFamOrder", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer token-user-1" },
+        body: JSON.stringify({ planId: "weekly" })
+      }),
+      env
+    )
+  ]);
+
+  const statuses = [r1.status, r2.status, r3.status].sort();
+  assert.deepEqual(statuses, [200, 409, 409]);
+  const storedOrders = [];
+  for (const [k] of db.store.entries()) {
+    if (k.startsWith("payment_orders/")) storedOrders.push(k);
+  }
+  assert.equal(storedOrders.length, 1);
+});
+
 
