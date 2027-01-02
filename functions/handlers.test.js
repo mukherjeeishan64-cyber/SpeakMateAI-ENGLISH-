@@ -1275,3 +1275,63 @@ test("Pending order expiration, PROCESSING protection, pre-lock healing, EXPIRED
   assert.equal((await db.collection("users").doc("alice").get()).data().premiumActive, true);
 });
 
+test("Wrapped FamGateway {status:'success', data:{status:'pending'}} never misclassifies as PAID and self-heals stale order", async () => {
+  const startNow = 1_700_000_000_000;
+  const fetchMock = async (url) => {
+    if (String(url).includes("verify-order.php")) {
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ status: "success", data: { status: "pending" } })
+      };
+    }
+    return {
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({
+        status: "success",
+        data: {
+          order_id: "fg_wrap_new_49",
+          payable_amount: "49.02",
+          qr_url: "https://famgateway.in/qr/fg_wrap_new_49",
+          checkout_url: "https://famgateway.in/pay/fg_wrap_new_49",
+          upi_id: "merchant@upi",
+          upi_intent: "upi://pay?pa=merchant@upi&am=49.02"
+        }
+      })
+    };
+  };
+
+  const { db, service } = setupHarness(startNow, fetchMock, { orderExpiryMs: 15 * 60 * 1000 });
+  await seedAlice(db);
+  await db.collection("payment_orders").doc("fg_wrap_old_49").set({
+    orderId: "fg_wrap_old_49",
+    uid: "alice",
+    planId: "weekly",
+    planName: "Weekly Premium",
+    tier: "PREMIUM_WEEKLY",
+    amountInr: 49,
+    payableAmountInr: 49.01,
+    durationDays: 7,
+    status: "PENDING"
+  });
+  await db.collection("pending_plan_locks").doc("alice_weekly").set({
+    uid: "alice",
+    planId: "weekly",
+    orderId: "fg_wrap_old_49",
+    nonce: "old_nonce",
+    status: "PENDING",
+    expiresAtMs: startNow + 600_000
+  });
+
+  const retryRes = makeRes();
+  await service.handleCreateFamOrder(
+    { method: "POST", headers: { authorization: "Bearer alice_token" }, body: { planId: "weekly" } },
+    retryRes
+  );
+  assert.equal(retryRes.statusCode, 200);
+  assert.equal(retryRes.body.order.orderId, "fg_wrap_new_49");
+  assert.equal((await db.collection("payment_orders").doc("fg_wrap_old_49").get()).data().status, "EXPIRED");
+});
+
+

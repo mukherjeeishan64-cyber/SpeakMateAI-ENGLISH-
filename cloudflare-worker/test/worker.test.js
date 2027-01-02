@@ -1834,4 +1834,125 @@ test("Concurrent Promise.all createFamOrder allows exactly one active order per 
   assert.equal(storedOrders.length, 1);
 });
 
+test("FamGateway verify-order envelope {status:'success', data:{status:'pending'|...}} expires unpaid ₹49 order and releases legacy lock", async () => {
+  const startNow = Date.UTC(2026, 11, 24, 15, 0, 0);
+  let seq = 0;
+  const gatewayResponses = new Map([
+    ["fg_legacy_missing_exp", { status: "success", data: { order_id: "fg_legacy_missing_exp", status: "pending" } }],
+    ["fg_wrapper_empty", { status: "success", data: {} }]
+  ]);
+
+  const { app, env, db, setNow } = makeSuite({
+    nowMs: startNow,
+    orderExpiryMinutes: "15",
+    initial: {
+      "users/user1": { username: "Ishan", premiumActive: true, subscriptionTier: "TRIAL_1DAY" },
+      "user_subscriptions/user1": {
+        userId: "user1",
+        planId: "trial_1day",
+        tier: "TRIAL_1DAY",
+        status: "active",
+        startDate: FirestoreTimestamp.fromMillis(startNow - 3600_000),
+        endDate: FirestoreTimestamp.fromMillis(startNow + 23 * 3600_000),
+        trialUsed: true
+      },
+      "plans/weekly": {
+        planId: "weekly", name: "Weekly Premium", tier: "PREMIUM_WEEKLY",
+        priceInr: 49, durationDays: 7, fairUseDailyAiLimit: 200, published: true, active: true
+      },
+      "plans/monthly": {
+        planId: "monthly", name: "Monthly Premium", tier: "PREMIUM_MONTHLY",
+        priceInr: 99, durationDays: 30, fairUseDailyAiLimit: 250, published: true, active: true
+      },
+      // Legacy unpaid ₹49 order with missing expiresAt/createdAt and active lock
+      "payment_orders/fg_legacy_missing_exp": {
+        orderId: "fg_legacy_missing_exp",
+        uid: "user1",
+        planId: "weekly",
+        planName: "Weekly Premium",
+        tier: "PREMIUM_WEEKLY",
+        amountInr: 49,
+        payableAmountInr: 49.02,
+        durationDays: 7,
+        status: "PENDING"
+      },
+      "pending_plan_locks/user1_weekly": {
+        uid: "user1",
+        planId: "weekly",
+        orderId: "fg_legacy_missing_exp",
+        nonce: "legacy_n1",
+        status: "PENDING",
+        expiresAtMs: startNow + 600_000,
+        expiresAt: FirestoreTimestamp.fromMillis(startNow + 600_000)
+      }
+    },
+    famFetch: async (url) => {
+      const s = String(url);
+      if (s.includes("verify-order.php")) {
+        const oid = new URL(s).searchParams.get("order_id");
+        const payload = gatewayResponses.get(oid) || { status: "success", data: { status: "pending" } };
+        return new Response(JSON.stringify(payload), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      if (s.includes("create-order")) {
+        seq += 1;
+        const oid = `fg_retry_${seq}`;
+        gatewayResponses.set(oid, { status: "success", data: { order_id: oid, status: "pending" } });
+        return new Response(JSON.stringify({
+          status: "success",
+          data: {
+            order_id: oid,
+            payable_amount: 49.01,
+            qr_url: `https://famgateway.in/qr/${oid}`,
+            checkout_url: `https://famgateway.in/pay/${oid}`,
+            upi_id: "merchant@upi",
+            upi_intent: `upi://pay?pa=merchant@upi&am=49.01`
+          }
+        }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      return new Response("not found", { status: 404 });
+    }
+  });
+
+  // 1. Existing legacy unpaid ₹49 order (with {status:"success", data:{status:"pending"}} from gateway)
+  //    is reconciled, expired (MISSING_EXPIRY_UNPAID), lock released, and a NEW Weekly order succeeds!
+  const retryWeekly = await app.fetch(
+    new Request("https://worker.test/createFamOrder", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer token-user-1" },
+      body: JSON.stringify({ planId: "weekly" })
+    }),
+    env
+  );
+  assert.equal(retryWeekly.status, 200);
+  const retryWeeklyBody = await retryWeekly.json();
+  const secondOrderId = retryWeeklyBody.order.orderId;
+  assert.equal(db.store.get("payment_orders/fg_legacy_missing_exp").data.status, "EXPIRED");
+  assert.equal(db.store.get("payment_orders/fg_legacy_missing_exp").data.expiryReason, "MISSING_EXPIRY_UNPAID");
+
+  // 2. VerifyFamOrder on active order when FamGateway wraps pending in {status:"success", data:{status:"pending"}}
+  //    must return PENDING (NOT PAID / amount_mismatch) and keep existing ₹1 Trial intact
+  const verifyPendingWrapped = await app.fetch(
+    new Request("https://worker.test/verifyFamOrder", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer token-user-1" },
+      body: JSON.stringify({ orderId: secondOrderId })
+    }),
+    env
+  );
+  assert.equal(verifyPendingWrapped.status, 200);
+  assert.equal((await verifyPendingWrapped.json()).status, "PENDING");
+  assert.equal(db.store.get(`payment_orders/${secondOrderId}`).data.status, "PENDING");
+  assert.equal(db.store.get("users/user1").data.subscriptionTier, "TRIAL_1DAY");
+
+  // 3. Past 15m expiry, Cron with {status:"success", data:{status:"pending"}} marks order EXPIRED and deletes lock
+  setNow(startNow + 16 * 60_000);
+  let waitP = null;
+  const cronRes = await app.scheduled({ cron: "*/15 * * * *" }, env, { waitUntil: (p) => { waitP = p; } });
+  if (waitP) await waitP;
+  assert.equal(cronRes.expiredOrders, 1);
+  assert.equal(db.store.get(`payment_orders/${secondOrderId}`).data.status, "EXPIRED");
+  assert.equal(db.store.has("pending_plan_locks/user1_weekly"), false);
+});
+
+
 

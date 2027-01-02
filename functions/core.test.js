@@ -218,6 +218,10 @@ test("FamGateway status normalization covers success, pending, expired, failed",
   assert.equal(normalizeFamGatewayStatus({ status: "success" }), "PAID");
   assert.equal(normalizeFamGatewayStatus({ event: "payment.success" }), "PAID");
   assert.equal(normalizeFamGatewayStatus({ data: { status: "completed" } }), "PAID");
+  assert.equal(normalizeFamGatewayStatus({ status: "success", data: { status: "pending" } }), "PENDING");
+  assert.equal(normalizeFamGatewayStatus({ status: "success", data: { status: "processing" } }), "PROCESSING");
+  assert.equal(normalizeFamGatewayStatus({ status: "success", data: { status: "expired" } }), "EXPIRED");
+  assert.equal(normalizeFamGatewayStatus({ status: "success", data: { status: "failed" } }), "FAILED");
   assert.equal(normalizeFamGatewayStatus({ status: "pending" }), "PENDING");
   assert.equal(normalizeFamGatewayStatus({ status: "expired" }), "EXPIRED");
   assert.equal(normalizeFamGatewayStatus({ status: "failed" }), "FAILED");

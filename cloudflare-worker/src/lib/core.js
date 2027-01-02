@@ -434,8 +434,10 @@ export function getPaymentStatusMessage(status) {
 export function normalizeFamGatewayStatus(payload) {
   if (!payload || typeof payload !== "object") return "PENDING";
   const raw = String(
-    payload.status ||
     payload.data?.status ||
+    payload.data?.payment_status ||
+    payload.payment_status ||
+    payload.status ||
     payload.event ||
     ""
   ).trim().toLowerCase();

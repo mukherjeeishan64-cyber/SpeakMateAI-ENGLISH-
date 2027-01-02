@@ -58,19 +58,46 @@ export function createPaymentService({
     return Math.floor(raw);
   }
 
+  function parseEpochMillis(value) {
+    if (!value) return 0;
+    if (isTimestamp(value)) return value.toMillis();
+    if (typeof value?.toMillis === "function") return value.toMillis();
+    if (typeof value === "number" && Number.isFinite(value) && value > 0) return value;
+    if (typeof value === "string") {
+      const parsed = Date.parse(value.trim());
+      if (Number.isFinite(parsed) && parsed > 0) return parsed;
+    }
+    return 0;
+  }
+
   function extractOrderExpiryMs(order, fallbackExpiryMs = 0) {
     if (!order) return 0;
-    if (order.expiresAt && isTimestamp(order.expiresAt)) return order.expiresAt.toMillis();
-    if (typeof order.expiresAt?.toMillis === "function") return order.expiresAt.toMillis();
-    if (typeof order.expiresAtMs === "number" && Number.isFinite(order.expiresAtMs)) return order.expiresAtMs;
+    const exp = parseEpochMillis(order.expiresAt);
+    if (exp > 0) return exp;
+    if (typeof order.expiresAtMs === "number" && Number.isFinite(order.expiresAtMs) && order.expiresAtMs > 0) {
+      return order.expiresAtMs;
+    }
     if (fallbackExpiryMs > 0) {
-      const createdMs =
-        order.createdAt && isTimestamp(order.createdAt)
-          ? order.createdAt.toMillis()
-          : (typeof order.createdAt?.toMillis === "function" ? order.createdAt.toMillis() : 0);
+      const createdMs = parseEpochMillis(order.createdAt);
       if (createdMs > 0) return createdMs + fallbackExpiryMs;
     }
     return 0;
+  }
+
+  function resolveEffectiveLockExpiryMs(lock, now) {
+    const rawLockExpMs =
+      parseEpochMillis(lock?.expiresAt) ||
+      (typeof lock?.expiresAtMs === "number" && Number.isFinite(lock.expiresAtMs) ? lock.expiresAtMs : 0);
+    if (rawLockExpMs <= 0) return 0;
+    const lockStatus = String(lock?.status || "").trim().toUpperCase();
+    if (!lock?.orderId || lockStatus === "CREATING") {
+      const updatedMs = parseEpochMillis(lock?.updatedAt);
+      if (updatedMs > 0) {
+        return Math.min(rawLockExpMs, updatedMs + CREATING_LOCK_MS);
+      }
+      return Math.min(rawLockExpMs, now + CREATING_LOCK_MS);
+    }
+    return rawLockExpMs;
   }
 
   function buildClientOrderPayload(order, orderId) {
@@ -705,7 +732,11 @@ export function createPaymentService({
 
     if (!fgRes.ok || !fgRes.json) {
       const orderExpMs = extractOrderExpiryMs(order, orderExpiryMs);
-      if (fgRes.status === 404 && orderExpMs > 0 && orderExpMs <= now) {
+      const errHint = String(fgRes.json?.message || fgRes.json?.error || fgRes.text || "");
+      const gatewaySaysMissing =
+        fgRes.status === 404 ||
+        (fgRes.status === 400 && /not found|invalid|expired|unknown|does not exist/i.test(errHint));
+      if (gatewaySaysMissing && (orderExpMs === 0 || orderExpMs <= now)) {
         const tr = await applyOrderStatusTransition({
           orderId,
           orderRef,
@@ -729,8 +760,22 @@ export function createPaymentService({
       return { status: currentStatus, orderId, tier: order.tier, gatewayUnavailable: true };
     }
 
-    const normalized = normalizeFamGatewayStatus(fgRes.json);
-    const payloadData = fgRes.json.data || fgRes.json;
+    const payloadData = fgRes.json.data && typeof fgRes.json.data === "object" ? fgRes.json.data : fgRes.json;
+    let normalized = normalizeFamGatewayStatus(fgRes.json);
+    const hasInnerPaymentStatus = Boolean(
+      fgRes.json?.data?.status ||
+      fgRes.json?.data?.payment_status ||
+      fgRes.json?.payment_status ||
+      fgRes.json?.event
+    );
+    const hasAnyPaymentProof = Boolean(
+      payloadData?.amount !== undefined ||
+      payloadData?.payable_amount !== undefined ||
+      safeString(payloadData?.utr, 80)
+    );
+    if (normalized === "PAID" && !hasInnerPaymentStatus && !hasAnyPaymentProof) {
+      normalized = "PENDING";
+    }
 
     if (normalized === "PAID") {
       const fulfillRes = await fulfillVerifiedOrder({
@@ -791,13 +836,13 @@ export function createPaymentService({
     }
 
     const orderExpMs = extractOrderExpiryMs(order, orderExpiryMs);
-    if (orderExpMs > 0 && orderExpMs <= now) {
+    if (orderExpMs === 0 || orderExpMs <= now) {
       const tr = await applyOrderStatusTransition({
         orderId,
         orderRef,
         nextStatus: "EXPIRED",
         extraFields: {
-          expiryReason: "TIMEOUT_UNPAID",
+          expiryReason: orderExpMs === 0 ? "MISSING_EXPIRY_UNPAID" : "TIMEOUT_UNPAID",
           expiredAt: serverTimestamp()
         }
       });
@@ -921,7 +966,7 @@ export function createPaymentService({
         const candExpMs = extractOrderExpiryMs(cand.data, orderExpiryMs);
         const needsGatewayCheck =
           candStatus === "PROCESSING" ||
-          (candStatus === "PENDING" && candExpMs > 0 && candExpMs <= now);
+          (candStatus === "PENDING" && (candExpMs === 0 || candExpMs <= now));
 
         if (!needsGatewayCheck) {
           continue;
@@ -962,7 +1007,7 @@ export function createPaymentService({
           throw err;
         }
 
-        if (rec.gatewayUnavailable && candExpMs > 0 && candExpMs <= now) {
+        if (rec.gatewayUnavailable && (candExpMs === 0 || candExpMs <= now)) {
           const err = new Error("Unable to confirm previous payment session with the gateway. Please verify or try again shortly.");
           err.status = 503;
           throw err;
@@ -1043,7 +1088,7 @@ export function createPaymentService({
           }
 
           const activePending = pendingSnap.docs.find((d) => {
-            const exp = extractOrderExpiryMs(d.data());
+            const exp = extractOrderExpiryMs(d.data(), orderExpiryMs);
             return exp > now;
           });
           if (activePending) {
@@ -1057,42 +1102,43 @@ export function createPaymentService({
 
           if (lockSnap.exists) {
             const lock = lockSnap.data();
-            const lockExpiresMs =
-              lock.expiresAt && isTimestamp(lock.expiresAt)
-                ? lock.expiresAt.toMillis()
-                : Number(lock.expiresAtMs || 0);
+            const lockExpiresMs = resolveEffectiveLockExpiryMs(lock, now);
             if (lockExpiresMs > now) {
               if (lock.orderId) {
                 const lockedOrderSnap = await tx.get(db.collection("payment_orders").doc(lock.orderId));
                 if (!lockedOrderSnap.exists) {
-                  const err = new Error("A trial payment session is still synchronizing. Please wait a moment and try again.");
-                  err.status = 409;
-                  throw err;
-                }
-                const lockedOrder = lockedOrderSnap.data();
-                const lockedStatus = String(lockedOrder.status || "").toUpperCase();
-                if (lockedStatus === "PAID") {
-                  const err = new Error(trialIneligibilityMessage("trial_already_used"));
-                  err.status = 403;
-                  throw err;
-                }
-                if (lockedStatus === "PROCESSING") {
-                  const err = new Error(getPaymentStatusMessage("PROCESSING"));
-                  err.status = 409;
-                  err.orderStatus = "PROCESSING";
-                  err.orderId = lock.orderId;
-                  err.orderPayload = buildClientOrderPayload(lockedOrder, lock.orderId);
-                  throw err;
-                }
-                if (lockedStatus === "PENDING") {
-                  const orderExpMs = extractOrderExpiryMs(lockedOrder) || lockExpiresMs;
-                  if (orderExpMs > now) {
-                    const err = new Error(`You already have a pending ₹1 Trial order (${lock.orderId}). Complete payment or wait until it expires.`);
+                  const lockAgeMs = now - parseEpochMillis(lock.updatedAt);
+                  if (parseEpochMillis(lock.updatedAt) === 0 || lockAgeMs < CREATING_LOCK_MS) {
+                    const err = new Error("A trial payment session is still synchronizing. Please wait a moment and try again.");
                     err.status = 409;
-                    err.orderStatus = "PENDING";
+                    throw err;
+                  }
+                } else {
+                  const lockedOrder = lockedOrderSnap.data();
+                  const lockedStatus = String(lockedOrder.status || "").toUpperCase();
+                  if (lockedStatus === "PAID") {
+                    const err = new Error(trialIneligibilityMessage("trial_already_used"));
+                    err.status = 403;
+                    throw err;
+                  }
+                  if (lockedStatus === "PROCESSING") {
+                    const err = new Error(getPaymentStatusMessage("PROCESSING"));
+                    err.status = 409;
+                    err.orderStatus = "PROCESSING";
                     err.orderId = lock.orderId;
                     err.orderPayload = buildClientOrderPayload(lockedOrder, lock.orderId);
                     throw err;
+                  }
+                  if (lockedStatus === "PENDING") {
+                    const orderExpMs = extractOrderExpiryMs(lockedOrder, orderExpiryMs);
+                    if (orderExpMs > now) {
+                      const err = new Error(`You already have a pending ₹1 Trial order (${lock.orderId}). Complete payment or wait until it expires.`);
+                      err.status = 409;
+                      err.orderStatus = "PENDING";
+                      err.orderId = lock.orderId;
+                      err.orderPayload = buildClientOrderPayload(lockedOrder, lock.orderId);
+                      throw err;
+                    }
                   }
                 }
               } else {
@@ -1145,7 +1191,7 @@ export function createPaymentService({
           }
 
           const activePending = pendingSnap.docs.find((d) => {
-            const exp = extractOrderExpiryMs(d.data());
+            const exp = extractOrderExpiryMs(d.data(), orderExpiryMs);
             return exp > now;
           });
           if (activePending) {
@@ -1159,47 +1205,48 @@ export function createPaymentService({
 
           if (lockSnap.exists) {
             const lock = lockSnap.data();
-            const lockExpiresMs =
-              lock.expiresAt && isTimestamp(lock.expiresAt)
-                ? lock.expiresAt.toMillis()
-                : Number(lock.expiresAtMs || 0);
+            const lockExpiresMs = resolveEffectiveLockExpiryMs(lock, now);
             if (lockExpiresMs > now) {
               if (lock.orderId) {
                 const lockedOrderSnap = await tx.get(db.collection("payment_orders").doc(lock.orderId));
                 if (!lockedOrderSnap.exists) {
-                  const err = new Error(`A payment session for ${plan.name} is still synchronizing. Please wait a moment and try again.`);
-                  err.status = 409;
-                  throw err;
-                }
-                const lockedOrder = lockedOrderSnap.data();
-                const lockedStatus = String(lockedOrder.status || "").toUpperCase();
-                if (lockedStatus === "PAID") {
-                  const err = new Error(getPaymentStatusMessage("PAID"));
-                  err.status = 409;
-                  err.orderStatus = "PAID";
-                  err.orderId = lock.orderId;
-                  err.tier = lockedOrder.tier || plan.tier;
-                  err.utr = lockedOrder.utr || "";
-                  err.expiresAtMs = lockedOrder.grantedExpiresAtMs || null;
-                  throw err;
-                }
-                if (lockedStatus === "PROCESSING") {
-                  const err = new Error(getPaymentStatusMessage("PROCESSING"));
-                  err.status = 409;
-                  err.orderStatus = "PROCESSING";
-                  err.orderId = lock.orderId;
-                  err.orderPayload = buildClientOrderPayload(lockedOrder, lock.orderId);
-                  throw err;
-                }
-                if (lockedStatus === "PENDING") {
-                  const orderExpMs = extractOrderExpiryMs(lockedOrder) || lockExpiresMs;
-                  if (orderExpMs > now) {
-                    const err = new Error(`You already have a pending payment order (${lock.orderId}) for ${plan.name}. Complete or verify it before creating another.`);
+                  const lockAgeMs = now - parseEpochMillis(lock.updatedAt);
+                  if (parseEpochMillis(lock.updatedAt) === 0 || lockAgeMs < CREATING_LOCK_MS) {
+                    const err = new Error(`A payment session for ${plan.name} is still synchronizing. Please wait a moment and try again.`);
                     err.status = 409;
-                    err.orderStatus = "PENDING";
+                    throw err;
+                  }
+                } else {
+                  const lockedOrder = lockedOrderSnap.data();
+                  const lockedStatus = String(lockedOrder.status || "").toUpperCase();
+                  if (lockedStatus === "PAID") {
+                    const err = new Error(getPaymentStatusMessage("PAID"));
+                    err.status = 409;
+                    err.orderStatus = "PAID";
+                    err.orderId = lock.orderId;
+                    err.tier = lockedOrder.tier || plan.tier;
+                    err.utr = lockedOrder.utr || "";
+                    err.expiresAtMs = lockedOrder.grantedExpiresAtMs || null;
+                    throw err;
+                  }
+                  if (lockedStatus === "PROCESSING") {
+                    const err = new Error(getPaymentStatusMessage("PROCESSING"));
+                    err.status = 409;
+                    err.orderStatus = "PROCESSING";
                     err.orderId = lock.orderId;
                     err.orderPayload = buildClientOrderPayload(lockedOrder, lock.orderId);
                     throw err;
+                  }
+                  if (lockedStatus === "PENDING") {
+                    const orderExpMs = extractOrderExpiryMs(lockedOrder, orderExpiryMs);
+                    if (orderExpMs > now) {
+                      const err = new Error(`You already have a pending payment order (${lock.orderId}) for ${plan.name}. Complete or verify it before creating another.`);
+                      err.status = 409;
+                      err.orderStatus = "PENDING";
+                      err.orderId = lock.orderId;
+                      err.orderPayload = buildClientOrderPayload(lockedOrder, lock.orderId);
+                      throw err;
+                    }
                   }
                 }
               } else {
