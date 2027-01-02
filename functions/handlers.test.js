@@ -1334,4 +1334,86 @@ test("Wrapped FamGateway {status:'success', data:{status:'pending'}} never miscl
   assert.equal((await db.collection("payment_orders").doc("fg_wrap_old_49").get()).data().status, "EXPIRED");
 });
 
+test("FamGateway HTTP 408 expired response unblocks checkout and non-2xx responses never mark PAID or blindly FAIL", async () => {
+  const startNow = 1_700_000_000_000;
+  const responses = new Map([
+    ["fg_2XD89HY5", { status: 408, body: { status: "expired", message: "Order expired" } }],
+    ["fg_400_FAILED", { status: 400, body: { status: "failed", message: "Declined" } }],
+    ["fg_400_ERROR", { status: 400, body: { status: "error", message: "Bad request" } }],
+    ["fg_401_UNAUTH", { status: 401, body: { status: "unauthorized", message: "Missing api_key" } }],
+    ["fg_500_ERR", { status: 500, body: { status: "expired", message: "Server error" } }],
+    ["fg_408_FAKE_PAID", { status: 408, body: { status: "success", data: { status: "success", amount: "99.00", utr: "UTR_FAKE" } } }]
+  ]);
+  const fetchMock = async (url) => {
+    const s = String(url);
+    if (s.includes("verify-order.php")) {
+      const oid = new URL(s).searchParams.get("order_id");
+      const mock = responses.get(oid) || { status: 200, body: { status: "pending" } };
+      return { ok: mock.status >= 200 && mock.status < 300, status: mock.status, text: async () => JSON.stringify(mock.body) };
+    }
+    return {
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({
+        status: "success",
+        data: {
+          order_id: "fg_monthly_retry_ok",
+          payable_amount: "99.00",
+          qr_url: "https://famgateway.in/qr/fg_monthly_retry_ok",
+          checkout_url: "https://famgateway.in/pay/fg_monthly_retry_ok",
+          upi_id: "merchant@upi",
+          upi_intent: "upi://pay?pa=merchant@upi&am=99.00"
+        }
+      })
+    };
+  };
+
+  const { db, service } = setupHarness(startNow, fetchMock, { orderExpiryMs: 15 * 60 * 1000 });
+  await seedAlice(db);
+  await db.collection("payment_orders").doc("fg_2XD89HY5").set({
+    orderId: "fg_2XD89HY5", uid: "alice", planId: "monthly", planName: "Monthly Premium",
+    tier: "PREMIUM_MONTHLY", amountInr: 99, payableAmountInr: 99, durationDays: 30,
+    status: "PENDING", expiresAtMs: startNow - 60_000
+  });
+  await db.collection("pending_plan_locks").doc("alice_monthly").set({
+    uid: "alice", planId: "monthly", orderId: "fg_2XD89HY5", nonce: "n1",
+    status: "PENDING", expiresAtMs: startNow - 60_000
+  });
+  for (const oid of ["fg_400_FAILED", "fg_400_ERROR", "fg_401_UNAUTH", "fg_500_ERR", "fg_408_FAKE_PAID"]) {
+    await db.collection("payment_orders").doc(oid).set({
+      orderId: oid, uid: "alice", planId: "weekly", planName: "Weekly Premium",
+      tier: "PREMIUM_WEEKLY", amountInr: 49, payableAmountInr: 49, durationDays: 7,
+      status: "PENDING", expiresAtMs: startNow + 600_000
+    });
+  }
+
+  const createRes = makeRes();
+  await service.handleCreateFamOrder(
+    { method: "POST", headers: { authorization: "Bearer alice_token" }, body: { planId: "monthly" } },
+    createRes
+  );
+  assert.equal(createRes.statusCode, 200);
+  assert.equal(createRes.body.order.orderId, "fg_monthly_retry_ok");
+  assert.equal((await db.collection("payment_orders").doc("fg_2XD89HY5").get()).data().status, "EXPIRED");
+
+  for (const [oid, expected] of [
+    ["fg_400_FAILED", "FAILED"],
+    ["fg_400_ERROR", "PENDING"],
+    ["fg_401_UNAUTH", "PENDING"],
+    ["fg_500_ERR", "PENDING"],
+    ["fg_408_FAKE_PAID", "PENDING"]
+  ]) {
+    const r = makeRes();
+    await service.handleVerifyFamOrder(
+      { method: "POST", headers: { authorization: "Bearer alice_token" }, body: { orderId: oid } },
+      r
+    );
+    assert.equal(r.statusCode, 200);
+    assert.equal(r.body.status, expected);
+    assert.equal((await db.collection("payment_orders").doc(oid).get()).data().status, expected);
+  }
+  assert.equal((await db.collection("users").doc("alice").get()).data().premiumActive, false);
+});
+
+
 

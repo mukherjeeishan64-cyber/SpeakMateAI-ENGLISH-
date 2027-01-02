@@ -724,7 +724,10 @@ export function createPaymentService({
     try {
       fgRes = await fetchFamGatewayJson(verifyUrl, {
         method: "GET",
-        headers: { "X-Api-Key": apiKey }
+        headers: {
+          "X-Api-Key": apiKey,
+          "Cache-Control": "no-cache"
+        }
       });
     } catch {
       return { status: currentStatus, orderId, tier: order.tier, gatewayUnavailable: true };
@@ -732,17 +735,46 @@ export function createPaymentService({
 
     if (!fgRes.ok || !fgRes.json) {
       const orderExpMs = extractOrderExpiryMs(order, orderExpiryMs);
+      const isClientOrTimeoutStatus =
+        fgRes.status === 400 ||
+        fgRes.status === 402 ||
+        fgRes.status === 404 ||
+        fgRes.status === 408 ||
+        fgRes.status === 410 ||
+        fgRes.status === 422;
+      const nonOkRawStatus = String(
+        fgRes.json?.data?.status ||
+        fgRes.json?.data?.payment_status ||
+        fgRes.json?.payment_status ||
+        fgRes.json?.status ||
+        fgRes.json?.event ||
+        ""
+      ).trim().toLowerCase();
+      const nonOkIsExplicitExpired =
+        nonOkRawStatus === "expired" ||
+        nonOkRawStatus === "timeout" ||
+        nonOkRawStatus === "timed_out" ||
+        nonOkRawStatus === "payment.expired";
+      const nonOkIsExplicitFailed =
+        nonOkRawStatus === "failed" ||
+        nonOkRawStatus === "failure" ||
+        nonOkRawStatus === "cancelled" ||
+        nonOkRawStatus === "canceled" ||
+        nonOkRawStatus === "declined" ||
+        nonOkRawStatus === "rejected" ||
+        nonOkRawStatus === "payment.failed";
       const errHint = String(fgRes.json?.message || fgRes.json?.error || fgRes.text || "");
       const gatewaySaysMissing =
         fgRes.status === 404 ||
         (fgRes.status === 400 && /not found|invalid|expired|unknown|does not exist/i.test(errHint));
-      if (gatewaySaysMissing && (orderExpMs === 0 || orderExpMs <= now)) {
+
+      if (isClientOrTimeoutStatus && (nonOkIsExplicitExpired || (gatewaySaysMissing && (orderExpMs === 0 || orderExpMs <= now)))) {
         const tr = await applyOrderStatusTransition({
           orderId,
           orderRef,
           nextStatus: "EXPIRED",
           extraFields: {
-            expiryReason: "GATEWAY_NOT_FOUND_AFTER_TIMEOUT",
+            expiryReason: nonOkIsExplicitExpired ? "GATEWAY_EXPIRED" : "GATEWAY_NOT_FOUND_AFTER_TIMEOUT",
             expiredAt: serverTimestamp()
           }
         });
@@ -757,6 +789,33 @@ export function createPaymentService({
         }
         return { status: tr.status || "EXPIRED", orderId, tier: order.tier };
       }
+
+      if (isClientOrTimeoutStatus && nonOkIsExplicitFailed) {
+        const tr = await applyOrderStatusTransition({
+          orderId,
+          orderRef,
+          nextStatus: "FAILED",
+          extraFields: {
+            failedAt: serverTimestamp(),
+            failureReason: safeString(fgRes.json?.message || fgRes.json?.error || "GATEWAY_FAILED", 80)
+          }
+        });
+        if (tr.outcome === "already_paid") {
+          return {
+            status: "PAID",
+            orderId,
+            tier: tr.order.tier,
+            utr: tr.order.utr || "",
+            expiresAtMs: tr.order.grantedExpiresAtMs || null
+          };
+        }
+        return { status: tr.status || "FAILED", orderId, tier: order.tier };
+      }
+
+      logWarn("FamGateway verify-order returned non-2xx response", {
+        httpStatus: fgRes.status,
+        gatewayStatus: safeString(nonOkRawStatus, 40)
+      });
       return { status: currentStatus, orderId, tier: order.tier, gatewayUnavailable: true };
     }
 

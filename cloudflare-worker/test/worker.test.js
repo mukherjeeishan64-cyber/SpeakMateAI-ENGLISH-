@@ -1954,5 +1954,177 @@ test("FamGateway verify-order envelope {status:'success', data:{status:'pending'
   assert.equal(db.store.has("pending_plan_locks/user1_weekly"), false);
 });
 
+test("FamGateway HTTP 408 expired response expires stuck PENDING orders and unblocks checkout; 401/500/non-2xx success stay safe", async () => {
+  const startNow = Date.UTC(2026, 11, 26, 8, 55, 0);
+  let seq = 0;
+  const responses = new Map([
+    ["fg_2XD89HY5", { status: 408, body: { status: "expired", message: "Order expired" } }],
+    ["fg_IJFAB3CH", { status: 408, body: { status: "expired", message: "Order expired" } }],
+    ["fg_CRON_408", { status: 408, body: { status: "expired", message: "Order expired" } }],
+    ["fg_400_FAILED", { status: 400, body: { status: "failed", message: "Payment declined" } }],
+    ["fg_400_ERROR", { status: 400, body: { status: "error", message: "Malformed request" } }],
+    ["fg_401_UNAUTH", { status: 401, body: { status: "unauthorized", message: "Missing api_key" } }],
+    ["fg_500_ERR", { status: 500, body: { status: "expired", message: "Internal error" } }],
+    ["fg_408_FAKE_PAID", { status: 408, body: { status: "success", data: { status: "success", amount: "49.00", utr: "UTR_FAKE_408" } } }]
+  ]);
+  const seenHeaders = [];
+
+  const { app, env, db } = makeSuite({
+    nowMs: startNow,
+    orderExpiryMinutes: "15",
+    initial: {
+      "users/user1": { username: "Ishan", premiumActive: false, subscriptionTier: "NONE" },
+      "plans/weekly": {
+        planId: "weekly", name: "Weekly Premium", tier: "PREMIUM_WEEKLY",
+        priceInr: 49, durationDays: 7, fairUseDailyAiLimit: 200, published: true, active: true
+      },
+      "plans/monthly": {
+        planId: "monthly", name: "Monthly Premium", tier: "PREMIUM_MONTHLY",
+        priceInr: 99, durationDays: 30, fairUseDailyAiLimit: 250, published: true, active: true
+      },
+      "payment_orders/fg_2XD89HY5": {
+        orderId: "fg_2XD89HY5", uid: "user1", planId: "monthly", planName: "Monthly Premium",
+        tier: "PREMIUM_MONTHLY", amountInr: 99, payableAmountInr: 99, durationDays: 30,
+        status: "PENDING", expiresAtMs: startNow - 60_000,
+        expiresAt: FirestoreTimestamp.fromMillis(startNow - 60_000)
+      },
+      "pending_plan_locks/user1_monthly": {
+        uid: "user1", planId: "monthly", orderId: "fg_2XD89HY5", nonce: "n_m",
+        status: "PENDING", expiresAtMs: startNow - 60_000,
+        expiresAt: FirestoreTimestamp.fromMillis(startNow - 60_000)
+      },
+      "payment_orders/fg_IJFAB3CH": {
+        orderId: "fg_IJFAB3CH", uid: "user1", planId: "weekly", planName: "Weekly Premium",
+        tier: "PREMIUM_WEEKLY", amountInr: 49, payableAmountInr: 49, durationDays: 7,
+        status: "PENDING", expiresAtMs: startNow + 600_000,
+        expiresAt: FirestoreTimestamp.fromMillis(startNow + 600_000)
+      },
+      "pending_plan_locks/user1_weekly": {
+        uid: "user1", planId: "weekly", orderId: "fg_IJFAB3CH", nonce: "n_w",
+        status: "PENDING", expiresAtMs: startNow + 600_000,
+        expiresAt: FirestoreTimestamp.fromMillis(startNow + 600_000)
+      },
+      "payment_orders/fg_CRON_408": {
+        orderId: "fg_CRON_408", uid: "user1", planId: "weekly", planName: "Weekly Premium",
+        tier: "PREMIUM_WEEKLY", amountInr: 49, payableAmountInr: 49, durationDays: 7,
+        status: "PENDING", expiresAtMs: startNow - 60_000,
+        expiresAt: FirestoreTimestamp.fromMillis(startNow - 60_000)
+      },
+      "payment_orders/fg_400_FAILED": {
+        orderId: "fg_400_FAILED", uid: "user1", planId: "weekly", planName: "Weekly Premium",
+        tier: "PREMIUM_WEEKLY", amountInr: 49, payableAmountInr: 49, durationDays: 7,
+        status: "PENDING", expiresAtMs: startNow + 600_000
+      },
+      "payment_orders/fg_400_ERROR": {
+        orderId: "fg_400_ERROR", uid: "user1", planId: "weekly", planName: "Weekly Premium",
+        tier: "PREMIUM_WEEKLY", amountInr: 49, payableAmountInr: 49, durationDays: 7,
+        status: "PENDING", expiresAtMs: startNow + 600_000
+      },
+      "payment_orders/fg_401_UNAUTH": {
+        orderId: "fg_401_UNAUTH", uid: "user1", planId: "weekly", planName: "Weekly Premium",
+        tier: "PREMIUM_WEEKLY", amountInr: 49, payableAmountInr: 49, durationDays: 7,
+        status: "PENDING", expiresAtMs: startNow + 600_000
+      },
+      "payment_orders/fg_500_ERR": {
+        orderId: "fg_500_ERR", uid: "user1", planId: "weekly", planName: "Weekly Premium",
+        tier: "PREMIUM_WEEKLY", amountInr: 49, payableAmountInr: 49, durationDays: 7,
+        status: "PENDING", expiresAtMs: startNow + 600_000
+      },
+      "payment_orders/fg_408_FAKE_PAID": {
+        orderId: "fg_408_FAKE_PAID", uid: "user1", planId: "weekly", planName: "Weekly Premium",
+        tier: "PREMIUM_WEEKLY", amountInr: 49, payableAmountInr: 49, durationDays: 7,
+        status: "PENDING", expiresAtMs: startNow + 600_000
+      }
+    },
+    famFetch: async (url, opts) => {
+      const s = String(url);
+      if (s.includes("verify-order.php")) {
+        seenHeaders.push(opts?.headers || {});
+        const oid = new URL(s).searchParams.get("order_id");
+        const mock = responses.get(oid) || { status: 200, body: { status: "pending" } };
+        return new Response(JSON.stringify(mock.body), {
+          status: mock.status,
+          headers: { "Content-Type": "application/json" }
+        });
+      }
+      if (s.includes("create-order")) {
+        seq += 1;
+        const oid = `fg_new_${seq}`;
+        return new Response(JSON.stringify({
+          status: "success",
+          data: {
+            order_id: oid,
+            payable_amount: 99,
+            qr_url: `https://famgateway.in/qr/${oid}`,
+            checkout_url: `https://famgateway.in/pay/${oid}`,
+            upi_id: "merchant@upi",
+            upi_intent: `upi://pay?pa=merchant@upi&am=99`
+          }
+        }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      return new Response("not found", { status: 404 });
+    }
+  });
+
+  // 1. createFamOrder for Monthly self-heals fg_2XD89HY5 on HTTP 408 {"status":"expired"} instead of throwing 503
+  const createMonthlyRes = await app.fetch(
+    new Request("https://worker.test/createFamOrder", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer token-user-1" },
+      body: JSON.stringify({ planId: "monthly" })
+    }),
+    env
+  );
+  assert.equal(createMonthlyRes.status, 200);
+  assert.equal(db.store.get("payment_orders/fg_2XD89HY5").data.status, "EXPIRED");
+  assert.equal(db.store.get("payment_orders/fg_2XD89HY5").data.expiryReason, "GATEWAY_EXPIRED");
+  assert.equal(seenHeaders[0]["Cache-Control"], "no-cache");
+
+  // 2. verifyFamOrder on fg_IJFAB3CH (HTTP 408 expired) marks EXPIRED and deletes lock
+  const verifyWeeklyRes = await app.fetch(
+    new Request("https://worker.test/verifyFamOrder", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer token-user-1" },
+      body: JSON.stringify({ orderId: "fg_IJFAB3CH" })
+    }),
+    env
+  );
+  assert.equal(verifyWeeklyRes.status, 200);
+  assert.equal((await verifyWeeklyRes.json()).status, "EXPIRED");
+  assert.equal(db.store.get("payment_orders/fg_IJFAB3CH").data.status, "EXPIRED");
+  assert.equal(db.store.has("pending_plan_locks/user1_weekly"), false);
+
+  // 3. Cron expires overdue fg_CRON_408 cleanly
+  let waitP = null;
+  const cronStats = await app.scheduled({ cron: "*/15 * * * *" }, env, { waitUntil: (p) => { waitP = p; } });
+  if (waitP) await waitP;
+  assert.equal(cronStats.expiredOrders, 1);
+  assert.equal(db.store.get("payment_orders/fg_CRON_408").data.status, "EXPIRED");
+
+  // 4. HTTP 400 {"status":"failed"} -> FAILED; HTTP 400 {"status":"error"}, 401, 500 -> stay PENDING
+  for (const [oid, expectedStatus] of [
+    ["fg_400_FAILED", "FAILED"],
+    ["fg_400_ERROR", "PENDING"],
+    ["fg_401_UNAUTH", "PENDING"],
+    ["fg_500_ERR", "PENDING"],
+    ["fg_408_FAKE_PAID", "PENDING"]
+  ]) {
+    const r = await app.fetch(
+      new Request("https://worker.test/verifyFamOrder", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer token-user-1" },
+        body: JSON.stringify({ orderId: oid })
+      }),
+      env
+    );
+    assert.equal(r.status, 200);
+    assert.equal((await r.json()).status, expectedStatus, `unexpected status for ${oid}`);
+    assert.equal(db.store.get(`payment_orders/${oid}`).data.status, expectedStatus, `db mismatch for ${oid}`);
+  }
+  // Never activate premium from non-2xx response
+  assert.equal(db.store.get("users/user1").data.premiumActive, false);
+});
+
+
 
 
